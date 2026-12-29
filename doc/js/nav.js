@@ -7,6 +7,7 @@
       label: "Start here",
       items: [
         ["index.html", "Overview"],
+        ["getting-started/introduction.html", "Introduction"],
         ["getting-started/installation.html", "Installation"],
         ["getting-started/quick-start.html", "Quick start"],
       ],

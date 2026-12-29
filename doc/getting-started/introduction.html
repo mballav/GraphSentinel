@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Introduction · GraphSentinel</title>
+  <link rel="stylesheet" href="../css/docs.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+</head>
+<body data-root=".." data-page="getting-started/introduction.html">
+  <div class="layout">
+    <nav class="sidebar" id="sidebar" aria-label="Documentation"></nav>
+    <main class="content">
+      <article class="paper">
+        
+<h1>Introduction</h1>
+<p class="lede">GraphSentinel helps a GenAI graph avoid repeating work it has already done, and helps a run stay inside a spending and time limit.</p>
+<p>A graph is a set of steps. One step might fetch documents. Another might write an answer. Each step reads some inputs and produces an output. Those steps can be expensive: they may call a model, search a store, or wait on a tool.</p>
+<p>GraphSentinel sits beside that graph. It does not replace LangGraph or LlamaIndex. Your graph still decides which step runs next. GraphSentinel watches each step and answers a simple question: can we reuse the last result, or do we need to run this step again?</p>
+<h2>The idea in one pass</h2>
+<ol>
+  <li>A step is about to run.</li>
+  <li>GraphSentinel looks at the inputs that step actually uses, plus a few identity values such as the prompt version.</li>
+  <li>If those inputs match a stored result, the stored result is returned and the step is skipped.</li>
+  <li>If the inputs changed, the step runs again. Steps that depend on it are marked so they will not reuse stale results.</li>
+  <li>If you turned on a budget, GraphSentinel also checks whether the run still has enough tokens, money, and time for this step.</li>
+</ol>
+<h2>What GraphSentinel is and what it is not</h2>
+<h3>What GraphSentinel is</h3>
+<ul>
+  <li>A helper library that wraps graph steps and remembers their outputs.</li>
+  <li>A cache keyed by the step's real inputs, so an unchanged step can be replayed.</li>
+  <li>A change tracker: when one step's inputs change, the steps that depend on it are marked dirty and recomputed.</li>
+  <li>An optional budget guard for one run. It can let a step run normally, ask the step to do less work, or skip an optional step.</li>
+  <li>A small adapter layer for LangGraph and LlamaIndex, plus a core engine you can call yourself.</li>
+  <li>A storage layer that can keep results in memory or in PostgreSQL.</li>
+</ul>
+<h3>What GraphSentinel is not</h3>
+<ul>
+  <li>It is not a graph framework. It does not draw the graph, choose the next step, or replace LangGraph or LlamaIndex.</li>
+  <li>It is not a language model, a retriever, or a prompt library. Your steps still do that work.</li>
+  <li>It is not an automatic meter. LangGraph and LlamaIndex do not tell it how many tokens a step will use. You supply estimates when you wrap a step.</li>
+  <li>It is not a full monitoring or billing product. It keeps a run ledger for admission decisions, not a company-wide cost report.</li>
+  <li>It does not shrink a step by itself. When the budget is tight, the step must read the budget guard and choose smaller settings, such as a lower <code>top_k</code>.</li>
+  <li>It does not cancel the rest of the graph when one step is skipped. Later steps are still visited and decided one by one.</li>
+  <li>It is not yet a replay-safe side-effect system. Treat stored outputs as values the step returned, not as a log of external writes.</li>
+</ul>
+<h2>A small picture</h2>
+<p>Imagine a support graph with three steps: fetch documents, collect a quote, and write the answer. On the first run every step executes and GraphSentinel stores the results. On the second run, if the question and settings are the same, the stored results come back and the expensive steps do not run again. If only the answer prompt changed, fetch and quote can still be reused, and the answer step runs again.</p>
+<h2>Where to go next</h2>
+<ul>
+  <li><a href="installation.html">Installation</a> — install the package and optional extras.</li>
+  <li><a href="quick-start.html">Quick start</a> — run a tiny graph and see replay.</li>
+  <li><a href="../articles/how-graphsentinel-works.html">How GraphSentinel works</a> — the same story with more detail.</li>
+</ul>
+
+        <div class="pager" id="pager"></div>
+      </article>
+    </main>
+  </div>
+  <script src="../js/nav.js"></script>
+  <script src="../js/docs.js"></script>
+</body>
+</html>

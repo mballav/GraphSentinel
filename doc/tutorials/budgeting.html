@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Budgeting a run · GraphSentinel</title>
+  <link rel="stylesheet" href="../css/docs.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+</head>
+<body data-root=".." data-page="tutorials/budgeting.html">
+  <div class="layout">
+    <nav class="sidebar" id="sidebar" aria-label="Documentation"></nav>
+    <main class="content">
+      <article class="paper">
+        
+<h1>Budgeting a run</h1>
+<p class="lede">Attach a policy to the engine, then give every wrapped node a token and cost estimate. LangGraph and LlamaIndex do not predict usage for you.</p>
+<pre><code>from graphsentinel import BudgetPolicy, InMemoryStorage, SentinelEngine, current_budget_guard
+
+engine = SentinelEngine(
+    InMemoryStorage(),
+    run_id="budget-1",
+    graph_id="support",
+    budget_policy=BudgetPolicy(
+        max_tokens=8000,
+        max_cost_usd=0.50,
+        max_latency_ms=15000,
+        synthesis_reserve_tokens=1500,
+        synthesis_reserve_cost=0.10,
+        degrade_at_ratio=0.8,
+        allow_partial=True,
+    ),
+)</code></pre>
+<h2>Mark optional and synthesis nodes</h2>
+<pre><code>adapter.wrap_node(
+    "quote", quote,
+    reads=("docs",),
+    estimated_tokens=400,
+    estimated_cost_usd=0.02,
+    skippable=True,
+    fallback={"quote": ""},
+)
+
+adapter.wrap_node(
+    "answer", answer,
+    reads=("docs",),
+    estimated_tokens=1200,
+    estimated_cost_usd=0.08,
+    is_synthesis=True,
+)</code></pre>
+<p>Leave synthesis nodes at the default <code>skippable=False</code>. The tracker checks <code>skippable</code> first.</p>
+<h2>Let the node degrade itself</h2>
+<pre><code>def retrieve(state):
+    guard = current_budget_guard()
+    top_k = 8
+    if guard is not None:
+        top_k = guard.scale(8)
+        docs = search(state["question"], top_k=top_k)
+        guard.report_usage(tokens=320, cost_usd=0.018)
+        return {"docs": docs}
+    return {"docs": search(state["question"], top_k=top_k)}</code></pre>
+<p><code>scale</code> keeps the value at level 0, halves it at level 1, and quarters it at level 2, never below 1. If the node ignores the guard, it still runs at full size.</p>
+<h2>Read the outcome</h2>
+<pre><code>engine.partial
+engine.storage.get_run(engine.run_id).metadata["status"]  # OK or PARTIAL</code></pre>
+
+        <div class="pager" id="pager"></div>
+      </article>
+    </main>
+  </div>
+  <script src="../js/nav.js"></script>
+  <script src="../js/docs.js"></script>
+</body>
+</html>

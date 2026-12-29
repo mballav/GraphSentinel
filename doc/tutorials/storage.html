@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Storage configuration · GraphSentinel</title>
+  <link rel="stylesheet" href="../css/docs.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+</head>
+<body data-root=".." data-page="tutorials/storage.html">
+  <div class="layout">
+    <nav class="sidebar" id="sidebar" aria-label="Documentation"></nav>
+    <main class="content">
+      <article class="paper">
+        
+<h1>Storage configuration</h1>
+<p class="lede">Every engine needs a storage backend. Artifacts are global and keyed by input hash. Run rows and node execution rows are scoped to <code>run_id</code>.</p>
+<h2>In-memory storage</h2>
+<pre><code>from graphsentinel import InMemoryStorage, SentinelEngine
+
+storage = InMemoryStorage()
+engine = SentinelEngine(storage, run_id="run-1", graph_id="support")</code></pre>
+<p><code>InMemoryStorage</code> takes no constructor arguments. It is process-local. Use it for tests and single-process runs. Reads return copies with mapping key types restored.</p>
+<h2>PostgreSQL storage</h2>
+<pre><code>pip install "graphsentinel[postgres]"</code></pre>
+<pre><code>from graphsentinel import PostgresStorage, SentinelEngine
+
+storage = PostgresStorage.connect("postgresql://user:pass@localhost:5432/graphsentinel")
+try:
+    engine = SentinelEngine(storage, run_id="run-1", graph_id="support")
+    ...
+finally:
+    storage.close()</code></pre>
+<p>Or use the context manager:</p>
+<pre><code>with PostgresStorage.connect(dsn) as storage:
+    engine = SentinelEngine(storage, run_id="run-1", graph_id="support")</code></pre>
+<p><code>connect(dsn)</code> opens a psycopg connection, creates tables if needed, and returns the backend. You can also pass an existing connection to <code>PostgresStorage(connection)</code> and call <code>ensure_schema()</code> yourself.</p>
+<div class="warn">Pass a dedicated connection. Each public method commits on success and rolls back on failure. Do not share that connection with unrelated transactions.</div>
+<h2>Schema created by ensure_schema</h2>
+<ul>
+  <li><code>graphsentinel_runs</code> — <code>run_id</code>, <code>graph_id</code>, <code>created_at</code>, <code>metadata</code></li>
+  <li><code>graphsentinel_node_executions</code> — one row per <code>(run_id, node_id)</code></li>
+  <li><code>graphsentinel_artifacts</code> — payload keyed by <code>input_hash</code></li>
+</ul>
+<h2>Share storage across runs</h2>
+<p>Reuse one backend for many engines. A later run with the same input hash can replay an artifact written by an earlier run. Use a new <code>run_id</code> for each engine instance.</p>
+<h2>Delete a cached artifact</h2>
+<pre><code>storage.delete_artifact(input_hash)</code></pre>
+<p>Missing keys are a no-op. The next visit with that hash becomes a cache miss.</p>
+<h2>Test DSN</h2>
+<p>Set <code>GRAPH_SENTINEL_POSTGRES_DSN</code> to exercise the live PostgreSQL test.</p>
+
+        <div class="pager" id="pager"></div>
+      </article>
+    </main>
+  </div>
+  <script src="../js/nav.js"></script>
+  <script src="../js/docs.js"></script>
+</body>
+</html>

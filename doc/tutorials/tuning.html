@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tuning every setting · GraphSentinel</title>
+  <link rel="stylesheet" href="../css/docs.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+</head>
+<body data-root=".." data-page="tutorials/tuning.html">
+  <div class="layout">
+    <nav class="sidebar" id="sidebar" aria-label="Documentation"></nav>
+    <main class="content">
+      <article class="paper">
+        
+<h1>Tuning every setting</h1>
+<p class="lede">This page walks through every knob a user can set. The reference page <a href="../reference/configuration.html">All configuration</a> lists the same settings in tables.</p>
+<h2>Engine identity</h2>
+<ul>
+  <li><code>run_id</code> — unique id for this execution. Reusing a run id overwrites that run's stored rows.</li>
+  <li><code>graph_id</code> — always added to <code>context_pins</code>. Change it to keep two graphs from sharing hashes.</li>
+  <li><code>config_version</code> — bump when a prompt, model, or tool config changes. Default is <code>""</code>.</li>
+  <li><code>context_pins</code> — extra identity such as model name, template revision, or corpus version.</li>
+</ul>
+<h2>Execution mode</h2>
+<p>Start in <code>LIVE</code>. Switch to <code>REPLAY_EXACT</code> to refuse live calls. Switch to <code>PARTIAL_REEXEC</code> after <code>invalidate</code> to recompute only the dirty cone.</p>
+<pre><code>engine.mode = "PARTIAL_REEXEC"
+engine.invalidate("explain")</code></pre>
+<h2>Node slice and parents</h2>
+<p><code>reads</code> decides what enters the hash. Too wide a slice causes extra misses. Too narrow a slice can replay stale work. <code>upstream_ids</code> must match the real parents or invalidation will miss the cone.</p>
+<h2>Budget policy</h2>
+<ul>
+  <li>Raise <code>max_tokens</code>, <code>max_cost_usd</code>, or <code>max_latency_ms</code> to give the run more room.</li>
+  <li>Set synthesis reserves so retrieval cannot consume the answer budget.</li>
+  <li>Lower <code>degrade_at_ratio</code> to start shrinking work earlier. Default is <code>0.8</code>.</li>
+  <li>Set <code>allow_partial=False</code> to prune a required node whose estimate does not fit.</li>
+</ul>
+<h2>Per-node budget flags</h2>
+<ul>
+  <li>Estimates must be positive. Missing estimates raise when a budget is configured.</li>
+  <li><code>is_synthesis=True</code> on every node that must still finish the answer, including a join step.</li>
+  <li><code>skippable=True</code> only on optional branches.</li>
+  <li>LangGraph <code>fallback</code> and LlamaIndex <code>bypass</code> are the values later nodes see after a prune.</li>
+</ul>
+<h2>Storage</h2>
+<p>Use <code>InMemoryStorage</code> while developing. Switch to <code>PostgresStorage.connect(dsn)</code> when artifacts must survive process restarts or be shared across workers. Keep one dedicated connection per <code>PostgresStorage</code> instance.</p>
+<h2>Advanced engine hooks</h2>
+<ul>
+  <li><code>tracker=</code> reuse a <code>CausalGraphTracker</code> if you manage hashes yourself.</li>
+  <li><code>clock=</code> inject a clock for tests. The engine clock stamps records. The budget tracker uses its own monotonic clock unless you pass <code>BudgetTracker(policy, clock=...)</code>.</li>
+  <li><code>budget=</code> pass an existing tracker instead of <code>budget_policy</code>. Do not pass both.</li>
+</ul>
+
+        <div class="pager" id="pager"></div>
+      </article>
+    </main>
+  </div>
+  <script src="../js/nav.js"></script>
+  <script src="../js/docs.js"></script>
+</body>
+</html>

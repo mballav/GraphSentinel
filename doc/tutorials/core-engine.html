@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Using the engine directly · GraphSentinel</title>
+  <link rel="stylesheet" href="../css/docs.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+</head>
+<body data-root=".." data-page="tutorials/core-engine.html">
+  <div class="layout">
+    <nav class="sidebar" id="sidebar" aria-label="Documentation"></nav>
+    <main class="content">
+      <article class="paper">
+        
+<h1>Using the engine directly</h1>
+<p class="lede">Adapters are optional. Any host can call <code>before_step</code> and <code>after_step</code>.</p>
+<pre><code>decision = engine.before_step(
+    "retrieve",
+    {"query": query},
+    upstream_ids=(),
+    estimated_tokens=800,
+    estimated_cost_usd=0.04,
+    skippable=False,
+)
+if decision.action == StepAction.REPLAY_HIT:
+    docs = decision.cached_output
+elif decision.action == StepAction.PRUNE_SKIP:
+    docs = {"docs": []}
+else:
+    docs = retrieve(query)
+    engine.after_step("retrieve", docs)</code></pre>
+<h2>Per-visit overrides</h2>
+<p><code>before_step</code> accepts <code>config_version</code> and <code>context_pins</code> for that visit. Pins are merged on top of the engine pins. <code>graph_id</code> is always pinned.</p>
+<h2>Inspect a run</h2>
+<pre><code>engine.storage.get_run(engine.run_id)
+engine.storage.list_node_executions(engine.run_id)
+engine.invalidation_set()
+engine.partial</code></pre>
+
+        <div class="pager" id="pager"></div>
+      </article>
+    </main>
+  </div>
+  <script src="../js/nav.js"></script>
+  <script src="../js/docs.js"></script>
+</body>
+</html>

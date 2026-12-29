@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Installation · GraphSentinel</title>
+  <link rel="stylesheet" href="../css/docs.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+</head>
+<body data-root=".." data-page="getting-started/installation.html">
+  <div class="layout">
+    <nav class="sidebar" id="sidebar" aria-label="Documentation"></nav>
+    <main class="content">
+      <article class="paper">
+        
+<h1>Installation</h1>
+<p class="lede">GraphSentinel requires Python 3.10 or newer. The core package has no runtime dependencies.</p>
+<h2>From a checkout</h2>
+<pre><code>pip install -e .
+pip install -e ".[dev]"
+pip install -e ".[dev,postgres]"
+pip install -e ".[dev,frameworks]"</code></pre>
+<h2>Optional extras</h2>
+<table>
+  <thead><tr><th>Extra</th><th>Installs</th><th>When you need it</th></tr></thead>
+  <tbody>
+    <tr><td><code>postgres</code></td><td><code>psycopg[binary]&gt;=3.2</code></td><td>Persist runs and artifacts in PostgreSQL</td></tr>
+    <tr><td><code>frameworks</code></td><td><code>langgraph==1.2.25</code>, <code>llama-index-core==0.14.25</code></td><td>Use the LangGraph or LlamaIndex adapters</td></tr>
+    <tr><td><code>dev</code></td><td><code>pytest&gt;=8.0</code></td><td>Run the test suite</td></tr>
+  </tbody>
+</table>
+<h2>Imports</h2>
+<pre><code>from graphsentinel import SentinelEngine, InMemoryStorage, BudgetPolicy
+from graphsentinel.adapters.langgraph import LangGraphAdapter
+from graphsentinel.adapters.llamaindex import LlamaIndexAdapter</code></pre>
+<p>The top-level <code>graphsentinel</code> package does not import LangGraph or LlamaIndex. Import adapters from their modules.</p>
+<h2>PostgreSQL driver</h2>
+<p>If you construct <code>PostgresStorage</code> without installing psycopg, <code>PostgresStorage.connect</code> raises <code>ImportError</code> and tells you to install <code>graphsentinel[postgres]</code>.</p>
+<h2>Verify</h2>
+<pre><code>pytest</code></pre>
+<p>The PostgreSQL behavioral test runs when <code>GRAPH_SENTINEL_POSTGRES_DSN</code> is set. SQL shape tests run without a database.</p>
+
+        <div class="pager" id="pager"></div>
+      </article>
+    </main>
+  </div>
+  <script src="../js/nav.js"></script>
+  <script src="../js/docs.js"></script>
+</body>
+</html>

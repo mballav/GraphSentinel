@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How storage works · GraphSentinel</title>
+  <link rel="stylesheet" href="../css/docs.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+</head>
+<body data-root=".." data-page="articles/storage-model.html">
+  <div class="layout">
+    <nav class="sidebar" id="sidebar" aria-label="Documentation"></nav>
+    <main class="content">
+      <article class="paper">
+        
+<h1>How storage works</h1>
+<p class="lede">Storage has three kinds of records: runs, node executions, and artifacts. The engine writes them. Adapters do not.</p>
+<div class="mermaid">
+flowchart TD
+    engine["SentinelEngine"] --> runs["RunRecord by run_id"]
+    engine --> execs["NodeExecutionRecord by run_id and node_id"]
+    engine --> arts["MemoizedArtifact by input_hash"]
+    arts --> replay["Later run can replay the same hash"]
+</div>
+<h2>Runs</h2>
+<p>Creating an engine writes a run with metadata <code>mode</code> and <code>status=OK</code>. If synthesis finishes after a prune, the engine rewrites status to <code>PARTIAL</code>.</p>
+<h2>Executions</h2>
+<p>Each visit records status <code>completed</code>, <code>replayed</code>, or <code>pruned</code>, plus the input hash and upstream ids. A prune stores a bookkeeping payload <code>{"pruned": true, "node_id": ...}</code>. That payload is not the adapter fallback.</p>
+<h2>Artifacts</h2>
+<p>Only successful live executions write artifacts. Payloads go through canonical JSON so memory and PostgreSQL round-trip the same values, including integer mapping keys.</p>
+<h2>PostgreSQL transactions</h2>
+<p>Each public method is one transaction. A missing run raises <code>RunNotFoundError</code> when execution rows are read or written.</p>
+
+        <div class="pager" id="pager"></div>
+      </article>
+    </main>
+  </div>
+  <script src="../js/nav.js"></script>
+  <script src="../js/docs.js"></script>
+</body>
+</html>

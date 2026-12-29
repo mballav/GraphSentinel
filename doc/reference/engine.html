@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SentinelEngine · GraphSentinel</title>
+  <link rel="stylesheet" href="../css/docs.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+</head>
+<body data-root=".." data-page="reference/engine.html">
+  <div class="layout">
+    <nav class="sidebar" id="sidebar" aria-label="Documentation"></nav>
+    <main class="content">
+      <article class="paper">
+        
+<h1>SentinelEngine</h1>
+<p>Create one engine per run. Adapters call <code>before_step</code> and <code>after_step</code>.</p>
+<h2>Properties</h2>
+<ul>
+  <li><code>mode</code> — get or set the execution mode</li>
+  <li><code>storage</code>, <code>tracker</code>, <code>budget</code></li>
+  <li><code>partial</code> — true after synthesis completes following a prune</li>
+  <li><code>run_id</code>, <code>graph_id</code></li>
+</ul>
+<h2>Methods</h2>
+<ul>
+  <li><code>before_step(...)</code> returns <code>StepDecision</code></li>
+  <li><code>after_step(node_id, output)</code> stores the live result</li>
+  <li><code>invalidate(node_id)</code> dirties the downstream cone</li>
+  <li><code>invalidation_set()</code> returns dirty node ids</li>
+  <li><code>pending_guard(node_id)</code> returns the in-flight guard</li>
+</ul>
+<h2>BudgetGuard</h2>
+<ul>
+  <li><code>degrade_level</code>, <code>reserved_tokens</code>, <code>reserved_cost_usd</code></li>
+  <li><code>scale(value)</code></li>
+  <li><code>report_usage(tokens, cost_usd)</code></li>
+</ul>
+<p><code>current_budget_guard()</code> returns the guard for the node that is executing, or <code>None</code>.</p>
+
+        <div class="pager" id="pager"></div>
+      </article>
+    </main>
+  </div>
+  <script src="../js/nav.js"></script>
+  <script src="../js/docs.js"></script>
+</body>
+</html>

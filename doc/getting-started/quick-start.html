@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Quick start · GraphSentinel</title>
+  <link rel="stylesheet" href="../css/docs.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+</head>
+<body data-root=".." data-page="getting-started/quick-start.html">
+  <div class="layout">
+    <nav class="sidebar" id="sidebar" aria-label="Documentation"></nav>
+    <main class="content">
+      <article class="paper">
+        
+<h1>Quick start</h1>
+<p class="lede">This tutorial runs a two-node graph twice. The second run replays both nodes from storage.</p>
+<h2>1. Create an engine</h2>
+<pre><code>from graphsentinel import InMemoryStorage, SentinelEngine
+
+storage = InMemoryStorage()
+engine = SentinelEngine(
+    storage,
+    run_id="demo-1",
+    graph_id="support",
+    config_version="v1",
+)</code></pre>
+<h2>2. Drive nodes through the engine</h2>
+<pre><code>from graphsentinel import StepAction
+
+def run_fetch(question: str) -&gt; str:
+    decision = engine.before_step("fetch", {"question": question})
+    if decision.action == StepAction.REPLAY_HIT:
+        return decision.cached_output["docs"]
+    docs = question + "-docs"
+    engine.after_step("fetch", {"docs": docs})
+    return docs
+
+def run_answer(docs: str) -&gt; str:
+    decision = engine.before_step(
+        "answer",
+        {"docs": docs},
+        upstream_ids=("fetch",),
+    )
+    if decision.action == StepAction.REPLAY_HIT:
+        return decision.cached_output["answer"]
+    answer = docs + "-ok"
+    engine.after_step("answer", {"answer": answer})
+    return answer
+
+print(run_answer(run_fetch("battery")))</code></pre>
+<h2>3. Replay the same inputs</h2>
+<p>Call the same functions again with <code>question="battery"</code>. Both <code>before_step</code> calls return <code>REPLAY_HIT</code>. Change the question and the hashes miss, so the nodes execute again.</p>
+<h2>4. Move to a framework adapter</h2>
+<p>In a real graph, wrap nodes instead of calling the engine by hand. Continue with the <a href="../tutorials/langgraph.html">LangGraph tutorial</a> or the <a href="../tutorials/llamaindex.html">LlamaIndex tutorial</a>.</p>
+<div class="note">A cache key is the hash of <code>node_id</code>, the selected input slice, <code>config_version</code>, and <code>context_pins</code>. Change any of those and the node re-executes.</div>
+
+        <div class="pager" id="pager"></div>
+      </article>
+    </main>
+  </div>
+  <script src="../js/nav.js"></script>
+  <script src="../js/docs.js"></script>
+</body>
+</html>

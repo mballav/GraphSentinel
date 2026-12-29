@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Errors and statuses · GraphSentinel</title>
+  <link rel="stylesheet" href="../css/docs.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+</head>
+<body data-root=".." data-page="reference/errors.html">
+  <div class="layout">
+    <nav class="sidebar" id="sidebar" aria-label="Documentation"></nav>
+    <main class="content">
+      <article class="paper">
+        
+<h1>Errors and statuses</h1>
+<table>
+  <thead><tr><th>Name</th><th>When</th></tr></thead>
+  <tbody>
+    <tr><td><code>ReplayUnavailable</code></td><td>Exact or partial replay cannot reproduce a node</td></tr>
+    <tr><td><code>CanonicalizationError</code></td><td>A value cannot be hashed as canonical JSON</td></tr>
+    <tr><td><code>StorageError</code></td><td>Stored payload or row shape is invalid</td></tr>
+    <tr><td><code>RunNotFoundError</code></td><td>Execution rows touched for an unknown run</td></tr>
+    <tr><td><code>ValueError</code></td><td>Missing budget estimates, invalid policy, duplicate reservation</td></tr>
+    <tr><td><code>TypeError</code></td><td>LlamaIndex prune without bypass, or a step that returns a non-event</td></tr>
+  </tbody>
+</table>
+<h2>NodeStatus</h2>
+<p><code>completed</code>, <code>replayed</code>, <code>invalidated</code>, <code>pruned</code>, <code>failed</code>.</p>
+<h2>StepAction</h2>
+<p><code>REPLAY_HIT</code>, <code>EXECUTE</code>, <code>PRUNE_SKIP</code>.</p>
+<h2>Run status</h2>
+<p>Engine metadata starts as <code>OK</code> and becomes <code>PARTIAL</code> when synthesis completes after a prune.</p>
+
+        <div class="pager" id="pager"></div>
+      </article>
+    </main>
+  </div>
+  <script src="../js/nav.js"></script>
+  <script src="../js/docs.js"></script>
+</body>
+</html>

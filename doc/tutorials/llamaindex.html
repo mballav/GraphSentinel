@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LlamaIndex workflows · GraphSentinel</title>
+  <link rel="stylesheet" href="../css/docs.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+</head>
+<body data-root=".." data-page="tutorials/llamaindex.html">
+  <div class="layout">
+    <nav class="sidebar" id="sidebar" aria-label="Documentation"></nav>
+    <main class="content">
+      <article class="paper">
+        
+<h1>LlamaIndex workflows</h1>
+<p class="lede">Place <code>wrap_step</code> under <code>@step</code> so the workflow still sees the original event annotations.</p>
+<pre><code>from workflows import Workflow, step
+from workflows.events import Event, StartEvent, StopEvent
+
+from graphsentinel import InMemoryStorage, SentinelEngine
+from graphsentinel.adapters.llamaindex import LlamaIndexAdapter
+
+engine = SentinelEngine(InMemoryStorage(), run_id="li-demo", graph_id="support")
+adapter = LlamaIndexAdapter(engine)
+
+class DocsEvent(Event):
+    docs: str
+
+class DemoFlow(Workflow):
+    @step
+    @adapter.wrap_step(node_id="fetch", reads=("topic",))
+    async def fetch(self, ev: StartEvent) -&gt; DocsEvent:
+        return DocsEvent(docs=ev.topic + "-docs")
+
+    @step
+    @adapter.wrap_step(node_id="answer", upstream_ids=("fetch",), reads=("docs",))
+    async def answer(self, ev: DocsEvent) -&gt; StopEvent:
+        return StopEvent(result=ev.docs + "-ok")</code></pre>
+<h2>Replay and prune</h2>
+<p>On a cache hit the adapter rebuilds the original event class from the stored payload, so routing stays the same. Steps must return an <code>Event</code>.</p>
+<p>If a step can be pruned, pass <code>bypass=...</code> with an event of the type the step normally returns. A prune without <code>bypass</code> raises <code>TypeError</code>.</p>
+<pre><code>@adapter.wrap_step(
+    node_id="quote",
+    upstream_ids=("fetch",),
+    reads=("docs",),
+    estimated_tokens=400,
+    estimated_cost_usd=0.02,
+    skippable=True,
+    bypass=QuoteEvent(quote=""),
+)</code></pre>
+
+        <div class="pager" id="pager"></div>
+      </article>
+    </main>
+  </div>
+  <script src="../js/nav.js"></script>
+  <script src="../js/docs.js"></script>
+</body>
+</html>

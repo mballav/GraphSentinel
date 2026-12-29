@@ -1,0 +1,27 @@
+[project]
+name = "graphsentinel"
+version = "0.1.0"
+description = "Framework-neutral memoization and causal invalidation for GenAI graph runs."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Manish Ballav" }]
+dependencies = []
+
+[project.optional-dependencies]
+postgres = ["psycopg[binary]>=3.2"]
+frameworks = ["langgraph==1.2.25", "llama-index-core==0.14.25"]
+dev = ["pytest>=8.0"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["graphsentinel", "graphsentinel.core", "graphsentinel.adapters"]
+
+[tool.setuptools.package-data]
+graphsentinel = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["graphsentinel/tests"]

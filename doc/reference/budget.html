@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Budget API · GraphSentinel</title>
+  <link rel="stylesheet" href="../css/docs.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+</head>
+<body data-root=".." data-page="reference/budget.html">
+  <div class="layout">
+    <nav class="sidebar" id="sidebar" aria-label="Documentation"></nav>
+    <main class="content">
+      <article class="paper">
+        
+<h1>Budget API</h1>
+<h2>BudgetPolicy</h2>
+<p>Frozen run limits. See <a href="configuration.html">All configuration</a> for fields and validation.</p>
+<h2>BudgetTracker</h2>
+<ul>
+  <li><code>decide(...)</code> returns an action without holding budget</li>
+  <li><code>reserve(node_id, ...)</code> decides and holds a grant</li>
+  <li><code>record_usage(node_id, tokens, cost_usd)</code> settles a reservation</li>
+  <li><code>committed_tokens()</code>, <code>committed_cost_usd()</code></li>
+  <li><code>elapsed_ms()</code>, <code>deadline_exceeded()</code>, <code>degrade_level()</code></li>
+</ul>
+<h2>BudgetDecision</h2>
+<p>Fields: <code>action</code>, <code>degrade_level</code>, <code>reserved_tokens</code>, <code>reserved_cost_usd</code>, <code>reason</code>.</p>
+<h2>Estimate rules</h2>
+<p>Admission estimates require positive tokens and positive cost. Settlement allows zero. A second reservation for the same node id is rejected until settlement.</p>
+
+        <div class="pager" id="pager"></div>
+      </article>
+    </main>
+  </div>
+  <script src="../js/nav.js"></script>
+  <script src="../js/docs.js"></script>
+</body>
+</html>

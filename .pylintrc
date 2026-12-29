@@ -1,0 +1,18 @@
+[MAIN]
+ignore-paths =
+    ^\.venv/.*,
+    ^\.venv\\.*
+
+[MESSAGES CONTROL]
+# Message ids reported by pylint on this tree. Other checks stay enabled.
+disable =
+    broad-exception-caught,
+    duplicate-code,
+    exec-used,
+    import-outside-toplevel,
+    missing-function-docstring,
+    no-else-raise,
+    too-few-public-methods,
+    too-many-arguments,
+    too-many-instance-attributes,
+    too-many-return-statements,

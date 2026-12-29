@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hashing and memoization · GraphSentinel</title>
+  <link rel="stylesheet" href="../css/docs.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+</head>
+<body data-root=".." data-page="articles/hashing-and-memoization.html">
+  <div class="layout">
+    <nav class="sidebar" id="sidebar" aria-label="Documentation"></nav>
+    <main class="content">
+      <article class="paper">
+        
+<h1>Hashing and memoization</h1>
+<p class="lede">A node is treated as a pure function of four values: node id, selected inputs, config version, and context pins.</p>
+<pre><code>sha256(canonical_json({
+  domain: "graphsentinel.input.v2",
+  material: { node_id, selected_inputs, config_version, context_pins }
+}))</code></pre>
+<h2>Canonical JSON</h2>
+<ul>
+  <li>Mapping keys are sorted at every depth.</li>
+  <li>Keys are type-tagged, so <code>1</code> and <code>"1"</code> stay distinct.</li>
+  <li>Lists and tuples keep order. Dropping or reordering a slice changes the hash.</li>
+  <li>Only JSON-compatible values are accepted. Other types raise <code>CanonicalizationError</code>.</li>
+</ul>
+<h2>Why reads matter</h2>
+<p>If a node hashes the whole state, an unrelated channel change causes a miss. If it hashes too little, it can replay a stale answer. Pass the channels the node actually reads.</p>
+<div class="mermaid">
+flowchart TD
+    slice["Selected slice"] --> canon["Canonical JSON"]
+    config["config_version"] --> canon
+    pins["context_pins plus graph_id"] --> canon
+    node["node_id"] --> canon
+    canon --> digest["SHA-256 input_hash"]
+    digest --> store["Artifact store"]
+</div>
+<h2>Artifact lifetime</h2>
+<p>Artifacts are global to the backend. They are not deleted when a node is invalidated. The dirty bit blocks replay until the node re-executes and stores a new payload, possibly under a new hash.</p>
+
+        <div class="pager" id="pager"></div>
+      </article>
+    </main>
+  </div>
+  <script src="../js/nav.js"></script>
+  <script src="../js/docs.js"></script>
+</body>
+</html>

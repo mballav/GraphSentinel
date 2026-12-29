@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Storage API · GraphSentinel</title>
+  <link rel="stylesheet" href="../css/docs.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+</head>
+<body data-root=".." data-page="reference/storage.html">
+  <div class="layout">
+    <nav class="sidebar" id="sidebar" aria-label="Documentation"></nav>
+    <main class="content">
+      <article class="paper">
+        
+<h1>Storage API</h1>
+<h2>StorageBackend</h2>
+<ul>
+  <li><code>save_run</code> / <code>get_run</code></li>
+  <li><code>save_node_execution</code> / <code>get_node_execution</code> / <code>list_node_executions</code></li>
+  <li><code>save_artifact</code> / <code>get_artifact</code> / <code>delete_artifact</code></li>
+</ul>
+<h2>InMemoryStorage</h2>
+<p>No constructor arguments. Thread-safe with a reentrant lock.</p>
+<h2>PostgresStorage</h2>
+<ul>
+  <li><code>connect(dsn)</code></li>
+  <li><code>ensure_schema()</code></li>
+  <li><code>close()</code>, context manager support</li>
+</ul>
+<p>See the <a href="../tutorials/storage.html">storage tutorial</a> for DSN and connection rules.</p>
+
+        <div class="pager" id="pager"></div>
+      </article>
+    </main>
+  </div>
+  <script src="../js/nav.js"></script>
+  <script src="../js/docs.js"></script>
+</body>
+</html>

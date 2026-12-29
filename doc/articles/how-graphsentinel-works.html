@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How GraphSentinel works · GraphSentinel</title>
+  <link rel="stylesheet" href="../css/docs.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+</head>
+<body data-root=".." data-page="articles/how-graphsentinel-works.html">
+  <div class="layout">
+    <nav class="sidebar" id="sidebar" aria-label="Documentation"></nav>
+    <main class="content">
+      <article class="paper">
+        
+<h1>How GraphSentinel works</h1>
+<p class="lede">The host framework still schedules nodes. GraphSentinel wraps each visit, decides whether the stored result is still valid, and optionally admits the node against a run budget.</p>
+<h2>Roles</h2>
+<ul>
+  <li>Adapters extract the slice and translate replay, execute, and prune into host return values.</li>
+  <li><code>SentinelEngine</code> hashes inputs, consults storage and the dirty set, and owns the budget guard.</li>
+  <li><code>CausalGraphTracker</code> remembers edges and the dirty cone for one run.</li>
+  <li>Storage keeps artifacts by hash and execution rows by run.</li>
+</ul>
+<h2>One visit</h2>
+<div class="mermaid">
+flowchart TD
+    host["Host visits a wrapped node"] --> slice["Adapter extracts selected inputs"]
+    slice --> hash["Engine hashes node, slice, config, pins"]
+    hash --> dirty["Observe hash and update dirty set"]
+    dirty --> lookup["Look up artifact"]
+    lookup --> hit{"Clean hit?"}
+    hit -->|yes| replay["Return cached output"]
+    hit -->|no| admit["Mode and budget decide"]
+    admit --> exec["Run node and store artifact"]
+    admit --> prune["Return fallback or bypass"]
+</div>
+<h2>What replay does not do</h2>
+<p>A replay does not call the node and does not reserve budget. That is why a cache hit can still succeed after the latency deadline.</p>
+<h2>What a prune does not do</h2>
+<p>A prune skips only the current node. Later nodes are still visited. A synthesis node can still run. If synthesis completes after any prune, the run status becomes <code>PARTIAL</code>.</p>
+<h2>Where to go next</h2>
+<p>Read <a href="hashing-and-memoization.html">Hashing and memoization</a>, <a href="causal-invalidation.html">Causal invalidation</a>, and <a href="how-budgeting-works.html">How budgeting works</a>.</p>
+
+        <div class="pager" id="pager"></div>
+      </article>
+    </main>
+  </div>
+  <script src="../js/nav.js"></script>
+  <script src="../js/docs.js"></script>
+</body>
+</html>

@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How budgeting works · GraphSentinel</title>
+  <link rel="stylesheet" href="../css/docs.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+</head>
+<body data-root=".." data-page="articles/how-budgeting-works.html">
+  <div class="layout">
+    <nav class="sidebar" id="sidebar" aria-label="Documentation"></nav>
+    <main class="content">
+      <article class="paper">
+        
+<h1>How budgeting works</h1>
+<p class="lede">Budgeting is per run. Admission is per node. One tracker holds the shared token, cost, and wall-clock ledger. Each cache miss asks whether this node may spend.</p>
+<h2>Estimates come from you</h2>
+<p>Wrap-time <code>estimated_tokens</code> and <code>estimated_cost_usd</code> are the numbers the tracker uses. Frameworks do not report predicted usage. After the node runs, it may call <code>guard.report_usage</code>. If it does not, settlement uses the reservation.</p>
+<h2>Actions</h2>
+<table>
+  <thead><tr><th>Action</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td><code>RUN_NORMAL</code></td><td>Estimate fits and the run is below the degradation ratio.</td></tr>
+    <tr><td><code>RUN_DEGRADED</code></td><td>Run the node, expose <code>degrade_level</code>, let the node shrink work.</td></tr>
+    <tr><td><code>PRUNE_SKIP</code></td><td>Do not run the node. Hold no budget.</td></tr>
+  </tbody>
+</table>
+<div class="mermaid">
+flowchart TD
+    miss["Cache miss"] --> tight["Tightness = max of token, cost, time ratios"]
+    tight --> skip{"Skippable and tight or unfit?"}
+    skip -->|yes| prune["PRUNE_SKIP"]
+    skip -->|no| synth{"Synthesis after deadline?"}
+    synth -->|yes| synthRun["RUN_DEGRADED if fit or allow_partial"]
+    synth -->|no| fit{"Fits spendable budget and time remains?"}
+    fit -->|no| partial{"allow_partial?"}
+    partial -->|yes| degrade["RUN_DEGRADED on leftover budget"]
+    partial -->|no| prune
+    fit -->|yes| ratio{"Past degrade_at_ratio?"}
+    ratio -->|yes| degrade
+    ratio -->|no| normal["RUN_NORMAL"]
+</div>
+<h2>Synthesis reserve</h2>
+<p>Ordinary nodes may spend only <code>max_tokens - synthesis_reserve_tokens</code> and the matching cost remainder. A node with <code>is_synthesis=True</code> may spend up to the full run maxima. The reserve is shared by every synthesis node. There is no latency reserve.</p>
+<h2>Who scales work</h2>
+<p>The engine does not rewrite <code>max_tokens</code> or <code>top_k</code>. The node reads <code>current_budget_guard()</code> and may call <code>scale</code>.</p>
+<h2>Parameter interplay</h2>
+<ul>
+  <li>The tightest of tokens, cost, and elapsed time sets <code>degrade_level</code>.</li>
+  <li>A skippable node is pruned at level 2 or when its estimate does not fit.</li>
+  <li><code>allow_partial</code> lets a required node run on leftover budget while time remains.</li>
+  <li>After the deadline, ordinary live nodes prune. Synthesis can still finish. Cache hits still replay.</li>
+  <li>Earlier spend changes later answers because the ledger is shared.</li>
+</ul>
+
+        <div class="pager" id="pager"></div>
+      </article>
+    </main>
+  </div>
+  <script src="../js/nav.js"></script>
+  <script src="../js/docs.js"></script>
+</body>
+</html>

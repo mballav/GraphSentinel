@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hashing API · GraphSentinel</title>
+  <link rel="stylesheet" href="../css/docs.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+</head>
+<body data-root=".." data-page="reference/hashing.html">
+  <div class="layout">
+    <nav class="sidebar" id="sidebar" aria-label="Documentation"></nav>
+    <main class="content">
+      <article class="paper">
+        
+<h1>Hashing API</h1>
+<ul>
+  <li><code>INPUT_HASH_DOMAIN</code> — <code>graphsentinel.input.v2</code></li>
+  <li><code>canonical_json(value)</code></li>
+  <li><code>to_jsonable</code> / <code>from_jsonable</code></li>
+  <li><code>compute_input_hash(node_id, selected_inputs, config_version, context_pins=None)</code></li>
+</ul>
+<h2>CausalGraphTracker</h2>
+<ul>
+  <li><code>record_edge</code>, <code>set_upstream</code></li>
+  <li><code>observe_input_hash</code>, <code>seed_input_hash</code></li>
+  <li><code>invalidate</code>, <code>dirty_nodes</code>, <code>is_dirty</code>, <code>clear_dirty</code></li>
+  <li><code>upstream_of</code>, <code>downstream_of</code>, <code>transitive_downstream</code></li>
+  <li><code>last_input_hash</code></li>
+</ul>
+
+        <div class="pager" id="pager"></div>
+      </article>
+    </main>
+  </div>
+  <script src="../js/nav.js"></script>
+  <script src="../js/docs.js"></script>
+</body>
+</html>

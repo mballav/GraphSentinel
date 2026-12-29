@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>All configuration · GraphSentinel</title>
+  <link rel="stylesheet" href="../css/docs.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+</head>
+<body data-root=".." data-page="reference/configuration.html">
+  <div class="layout">
+    <nav class="sidebar" id="sidebar" aria-label="Documentation"></nav>
+    <main class="content">
+      <article class="paper">
+        
+<h1>All configuration</h1>
+<p class="lede">Every user-facing setting in GraphSentinel.</p>
+<h2>Install extras</h2>
+<table>
+  <thead><tr><th>Name</th><th>Values</th></tr></thead>
+  <tbody>
+    <tr><td>Python</td><td><code>&gt;=3.10</code></td></tr>
+    <tr><td><code>postgres</code> extra</td><td>psycopg 3</td></tr>
+    <tr><td><code>frameworks</code> extra</td><td>LangGraph and LlamaIndex pins</td></tr>
+    <tr><td><code>GRAPH_SENTINEL_POSTGRES_DSN</code></td><td>Enables the live PostgreSQL test</td></tr>
+  </tbody>
+</table>
+<h2>SentinelEngine</h2>
+<table>
+  <thead><tr><th>Parameter</th><th>Default</th><th>Notes</th></tr></thead>
+  <tbody>
+    <tr><td><code>storage</code></td><td>required</td><td><code>InMemoryStorage</code> or <code>PostgresStorage</code></td></tr>
+    <tr><td><code>run_id</code></td><td>required</td><td>Non-empty run identity</td></tr>
+    <tr><td><code>graph_id</code></td><td>required</td><td>Pinned into every hash</td></tr>
+    <tr><td><code>mode</code></td><td><code>LIVE</code></td><td><code>LIVE</code>, <code>REPLAY_EXACT</code>, <code>PARTIAL_REEXEC</code></td></tr>
+    <tr><td><code>config_version</code></td><td><code>""</code></td><td>Prompt or model generation</td></tr>
+    <tr><td><code>context_pins</code></td><td><code>None</code></td><td>Merged with <code>graph_id</code></td></tr>
+    <tr><td><code>tracker</code></td><td>new tracker</td><td>Optional shared <code>CausalGraphTracker</code></td></tr>
+    <tr><td><code>clock</code></td><td>UTC now</td><td>Record timestamps</td></tr>
+    <tr><td><code>budget_policy</code></td><td><code>None</code></td><td>Creates a tracker</td></tr>
+    <tr><td><code>budget</code></td><td><code>None</code></td><td>Existing tracker; exclusive with policy</td></tr>
+  </tbody>
+</table>
+<h2>before_step</h2>
+<table>
+  <thead><tr><th>Parameter</th><th>Default</th></tr></thead>
+  <tbody>
+    <tr><td><code>selected_inputs</code></td><td>required mapping</td></tr>
+    <tr><td><code>upstream_ids</code></td><td><code>()</code></td></tr>
+    <tr><td><code>config_version</code></td><td>engine value</td></tr>
+    <tr><td><code>context_pins</code></td><td>merged onto engine pins</td></tr>
+    <tr><td><code>estimated_tokens</code></td><td>required if budgeting</td></tr>
+    <tr><td><code>estimated_cost_usd</code></td><td>required if budgeting</td></tr>
+    <tr><td><code>is_synthesis</code></td><td><code>False</code></td></tr>
+    <tr><td><code>skippable</code></td><td><code>False</code></td></tr>
+  </tbody>
+</table>
+<h2>BudgetPolicy</h2>
+<table>
+  <thead><tr><th>Field</th><th>Default</th><th>Rule</th></tr></thead>
+  <tbody>
+    <tr><td><code>max_tokens</code></td><td>required</td><td>Positive int</td></tr>
+    <tr><td><code>max_cost_usd</code></td><td>required</td><td>Positive finite float</td></tr>
+    <tr><td><code>max_latency_ms</code></td><td>required</td><td>Positive finite float</td></tr>
+    <tr><td><code>synthesis_reserve_tokens</code></td><td><code>0</code></td><td>Cannot exceed <code>max_tokens</code></td></tr>
+    <tr><td><code>synthesis_reserve_cost</code></td><td><code>0.0</code></td><td>Cannot exceed <code>max_cost_usd</code></td></tr>
+    <tr><td><code>degrade_at_ratio</code></td><td><code>0.8</code></td><td>In <code>(0, 1]</code></td></tr>
+    <tr><td><code>allow_partial</code></td><td><code>True</code></td><td>Bool</td></tr>
+  </tbody>
+</table>
+<h2>BudgetTracker</h2>
+<table>
+  <thead><tr><th>Parameter</th><th>Default</th></tr></thead>
+  <tbody>
+    <tr><td><code>policy</code></td><td>required</td></tr>
+    <tr><td><code>clock</code></td><td><code>time.monotonic</code></td></tr>
+  </tbody>
+</table>
+<h2>LangGraph wrap_node</h2>
+<table>
+  <thead><tr><th>Parameter</th><th>Default</th></tr></thead>
+  <tbody>
+    <tr><td><code>node_id</code>, <code>node</code></td><td>required</td></tr>
+    <tr><td><code>upstream_ids</code></td><td><code>()</code></td></tr>
+    <tr><td><code>reads</code></td><td><code>()</code> means whole state</td></tr>
+    <tr><td><code>estimated_tokens</code></td><td><code>None</code></td></tr>
+    <tr><td><code>estimated_cost_usd</code></td><td><code>None</code></td></tr>
+    <tr><td><code>is_synthesis</code></td><td><code>False</code></td></tr>
+    <tr><td><code>skippable</code></td><td><code>False</code></td></tr>
+    <tr><td><code>fallback</code></td><td><code>None</code> becomes <code>{}</code></td></tr>
+  </tbody>
+</table>
+<h2>LlamaIndex wrap_step</h2>
+<table>
+  <thead><tr><th>Parameter</th><th>Default</th></tr></thead>
+  <tbody>
+    <tr><td><code>node_id</code></td><td>required</td></tr>
+    <tr><td><code>upstream_ids</code>, <code>reads</code></td><td><code>()</code></td></tr>
+    <tr><td>estimates, <code>is_synthesis</code>, <code>skippable</code></td><td>same as LangGraph</td></tr>
+    <tr><td><code>bypass</code></td><td><code>None</code>; required if the step is pruned</td></tr>
+  </tbody>
+</table>
+<h2>Storage</h2>
+<table>
+  <thead><tr><th>Backend</th><th>Configuration</th></tr></thead>
+  <tbody>
+    <tr><td><code>InMemoryStorage()</code></td><td>No arguments</td></tr>
+    <tr><td><code>PostgresStorage.connect(dsn)</code></td><td>PostgreSQL DSN string</td></tr>
+    <tr><td><code>PostgresStorage(connection)</code></td><td>Existing psycopg-style connection</td></tr>
+  </tbody>
+</table>
+
+        <div class="pager" id="pager"></div>
+      </article>
+    </main>
+  </div>
+  <script src="../js/nav.js"></script>
+  <script src="../js/docs.js"></script>
+</body>
+</html>

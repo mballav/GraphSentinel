@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LangGraph graphs · GraphSentinel</title>
+  <link rel="stylesheet" href="../css/docs.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+</head>
+<body data-root=".." data-page="tutorials/langgraph.html">
+  <div class="layout">
+    <nav class="sidebar" id="sidebar" aria-label="Documentation"></nav>
+    <main class="content">
+      <article class="paper">
+        
+<h1>LangGraph graphs</h1>
+<p class="lede">Wrap each StateGraph node. The adapter reads named channels, asks the engine, and either returns a cached delta, runs the node, or returns a fallback.</p>
+<pre><code>from typing_extensions import TypedDict
+from langgraph.graph import END, START, StateGraph
+
+from graphsentinel import InMemoryStorage, SentinelEngine
+from graphsentinel.adapters.langgraph import LangGraphAdapter
+
+class State(TypedDict, total=False):
+    question: str
+    docs: str
+    final: str
+
+engine = SentinelEngine(InMemoryStorage(), run_id="lg-demo", graph_id="support")
+adapter = LangGraphAdapter(engine)
+
+def fetch(state: State) -&gt; dict[str, str]:
+    return {"docs": state["question"] + "-docs"}
+
+def answer(state: State) -&gt; dict[str, str]:
+    return {"final": state["docs"] + "-ok"}
+
+graph = StateGraph(State)
+graph.add_node("fetch", adapter.wrap_node("fetch", fetch, reads=("question",)))
+graph.add_node(
+    "answer",
+    adapter.wrap_node(
+        "answer",
+        answer,
+        upstream_ids=("fetch",),
+        reads=("docs",),
+    ),
+)
+graph.add_edge(START, "fetch")
+graph.add_edge("fetch", "answer")
+graph.add_edge("answer", END)
+app = graph.compile()
+print(app.invoke({"question": "battery"}))</code></pre>
+<h2>What to pass to wrap_node</h2>
+<table>
+  <thead><tr><th>Argument</th><th>Purpose</th></tr></thead>
+  <tbody>
+    <tr><td><code>reads</code></td><td>Channels included in the input hash. Empty means the whole state.</td></tr>
+    <tr><td><code>upstream_ids</code></td><td>Parents recorded for invalidation.</td></tr>
+    <tr><td><code>estimated_tokens</code>, <code>estimated_cost_usd</code></td><td>Required when the engine has a budget.</td></tr>
+    <tr><td><code>is_synthesis</code></td><td>Lets the node spend the synthesis reserve.</td></tr>
+    <tr><td><code>skippable</code></td><td>Allows the budget to drop this node.</td></tr>
+    <tr><td><code>fallback</code></td><td>State delta returned on prune. Default is <code>{}</code>.</td></tr>
+  </tbody>
+</table>
+<p>Sync and async node functions are both supported. If the node accepts a second argument, the wrapper forwards LangGraph <code>config</code>.</p>
+
+        <div class="pager" id="pager"></div>
+      </article>
+    </main>
+  </div>
+  <script src="../js/nav.js"></script>
+  <script src="../js/docs.js"></script>
+</body>
+</html>

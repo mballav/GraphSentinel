@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Replay and re-execution · GraphSentinel</title>
+  <link rel="stylesheet" href="../css/docs.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+</head>
+<body data-root=".." data-page="tutorials/execution-modes.html">
+  <div class="layout">
+    <nav class="sidebar" id="sidebar" aria-label="Documentation"></nav>
+    <main class="content">
+      <article class="paper">
+        
+<h1>Replay and re-execution</h1>
+<p class="lede">The engine mode decides what happens on a cache miss or a dirty node.</p>
+<table>
+  <thead><tr><th>Mode</th><th>Clean cache hit</th><th>Miss or dirty node</th></tr></thead>
+  <tbody>
+    <tr><td><code>LIVE</code></td><td>Replay</td><td>Execute, subject to budget</td></tr>
+    <tr><td><code>REPLAY_EXACT</code></td><td>Replay</td><td>Raise <code>ReplayUnavailable</code></td></tr>
+    <tr><td><code>PARTIAL_REEXEC</code></td><td>Replay</td><td>Execute only if dirty; otherwise raise</td></tr>
+  </tbody>
+</table>
+<pre><code>from graphsentinel import ExecutionMode
+
+engine.mode = ExecutionMode.REPLAY_EXACT
+# second invoke should not call any node
+
+engine.mode = ExecutionMode.PARTIAL_REEXEC
+engine.invalidate("explain")
+# only explain and its downstream nodes run</code></pre>
+<div class="mermaid">
+flowchart TD
+    visit["before_step"] --> hit{"Clean cache hit?"}
+    hit -->|yes| replay["REPLAY_HIT"]
+    hit -->|no| mode{"Mode"}
+    mode -->|LIVE| live["EXECUTE or PRUNE_SKIP"]
+    mode -->|REPLAY_EXACT| fail["ReplayUnavailable"]
+    mode -->|PARTIAL_REEXEC| dirty{"Node dirty?"}
+    dirty -->|yes| live
+    dirty -->|no| fail
+</div>
+
+        <div class="pager" id="pager"></div>
+      </article>
+    </main>
+  </div>
+  <script src="../js/nav.js"></script>
+  <script src="../js/docs.js"></script>
+</body>
+</html>

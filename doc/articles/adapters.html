@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How adapters work · GraphSentinel</title>
+  <link rel="stylesheet" href="../css/docs.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+</head>
+<body data-root=".." data-page="articles/adapters.html">
+  <div class="layout">
+    <nav class="sidebar" id="sidebar" aria-label="Documentation"></nav>
+    <main class="content">
+      <article class="paper">
+        
+<h1>How adapters work</h1>
+<p class="lede">Adapters translate a host node call into engine decisions. They do not hash, store, or own the budget ledger.</p>
+<div class="mermaid">
+flowchart TD
+    call["Host calls wrapped node"] --> consult["adapter.consult / before_step"]
+    consult --> replay{"REPLAY_HIT?"}
+    replay -->|yes| restore["Return cached delta or rebuilt event"]
+    replay -->|no| prune{"PRUNE_SKIP?"}
+    prune -->|yes| placeholder["LangGraph fallback or LlamaIndex bypass"]
+    prune -->|no| bind["Bind BudgetGuard"]
+    bind --> node["Call original node"]
+    node --> commit["after_step stores output"]
+</div>
+<h2>LangGraph</h2>
+<p>The wrapper slices state by <code>reads</code>. A replay returns the stored state delta. A prune returns <code>fallback</code> or <code>{}</code>. The original node still receives state and, if it accepts it, config.</p>
+<h2>LlamaIndex</h2>
+<p>The wrapper finds workflow events, hashes the selected fields, and on replay rebuilds the annotated return event. A prune must return <code>bypass</code>. Steps must return an <code>Event</code> so the payload can be stored and restored.</p>
+<h2>Budget guard visibility</h2>
+<p>While the node runs, the adapter binds the guard in a context variable. <code>current_budget_guard()</code> returns it. After the call, the adapter resets the guard and commits the output.</p>
+
+        <div class="pager" id="pager"></div>
+      </article>
+    </main>
+  </div>
+  <script src="../js/nav.js"></script>
+  <script src="../js/docs.js"></script>
+</body>
+</html>

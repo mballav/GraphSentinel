@@ -36,7 +36,9 @@ else:
 <pre><code>engine.storage.get_run(engine.run_id)
 engine.storage.list_node_executions(engine.run_id)
 engine.invalidation_set()
-engine.partial</code></pre>
+engine.partial
+engine.effects.audit_log()</code></pre>
+<p>If the node raises, call <code>engine.fail_step(node_id)</code> before retrying. Adapters do this automatically.</p>
 
         <div class="pager" id="pager"></div>
       </article>

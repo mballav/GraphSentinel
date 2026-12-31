@@ -128,6 +128,9 @@ def _clone_execution(record: NodeExecutionRecord) -> NodeExecutionRecord:
         output_hash=record.output_hash,
         started_at=record.started_at,
         finished_at=record.finished_at,
+        tokens=record.tokens,
+        cost_usd=record.cost_usd,
+        latency_ms=record.latency_ms,
     )
 
 
@@ -266,9 +269,18 @@ CREATE TABLE IF NOT EXISTS graphsentinel_node_executions (
     output_hash TEXT,
     started_at TIMESTAMPTZ,
     finished_at TIMESTAMPTZ,
+    tokens INTEGER NOT NULL DEFAULT 0,
+    cost_usd DOUBLE PRECISION NOT NULL DEFAULT 0,
+    latency_ms DOUBLE PRECISION NOT NULL DEFAULT 0,
     PRIMARY KEY (run_id, node_id)
 )
 """
+
+_ALTER_EXECUTION_USAGE = (
+    "ALTER TABLE graphsentinel_node_executions ADD COLUMN IF NOT EXISTS tokens INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE graphsentinel_node_executions ADD COLUMN IF NOT EXISTS cost_usd DOUBLE PRECISION NOT NULL DEFAULT 0",
+    "ALTER TABLE graphsentinel_node_executions ADD COLUMN IF NOT EXISTS latency_ms DOUBLE PRECISION NOT NULL DEFAULT 0",
+)
 
 _CREATE_EXECUTION_INDEX = """
 CREATE INDEX IF NOT EXISTS graphsentinel_node_executions_by_input_hash
@@ -296,15 +308,19 @@ ON CONFLICT (run_id) DO UPDATE SET
 
 _UPSERT_EXECUTION = """
 INSERT INTO graphsentinel_node_executions (
-    run_id, node_id, input_hash, status, upstream_ids, output_hash, started_at, finished_at
-) VALUES (%s, %s, %s, %s, %s::jsonb, %s, %s, %s)
+    run_id, node_id, input_hash, status, upstream_ids, output_hash, started_at, finished_at,
+    tokens, cost_usd, latency_ms
+) VALUES (%s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s)
 ON CONFLICT (run_id, node_id) DO UPDATE SET
     input_hash = EXCLUDED.input_hash,
     status = EXCLUDED.status,
     upstream_ids = EXCLUDED.upstream_ids,
     output_hash = EXCLUDED.output_hash,
     started_at = EXCLUDED.started_at,
-    finished_at = EXCLUDED.finished_at
+    finished_at = EXCLUDED.finished_at,
+    tokens = EXCLUDED.tokens,
+    cost_usd = EXCLUDED.cost_usd,
+    latency_ms = EXCLUDED.latency_ms
 """
 
 _UPSERT_ARTIFACT = """
@@ -329,13 +345,15 @@ SELECT 1 FROM graphsentinel_runs WHERE run_id = %s
 """
 
 _SELECT_EXECUTION = """
-SELECT run_id, node_id, input_hash, status, upstream_ids, output_hash, started_at, finished_at
+SELECT run_id, node_id, input_hash, status, upstream_ids, output_hash, started_at, finished_at,
+    tokens, cost_usd, latency_ms
 FROM graphsentinel_node_executions
 WHERE run_id = %s AND node_id = %s
 """
 
 _SELECT_EXECUTIONS = """
-SELECT run_id, node_id, input_hash, status, upstream_ids, output_hash, started_at, finished_at
+SELECT run_id, node_id, input_hash, status, upstream_ids, output_hash, started_at, finished_at,
+    tokens, cost_usd, latency_ms
 FROM graphsentinel_node_executions
 WHERE run_id = %s
 ORDER BY node_id
@@ -418,6 +436,8 @@ class PostgresStorage:
         with self._transaction() as cursor:
             cursor.execute(_CREATE_RUNS)
             cursor.execute(_CREATE_EXECUTIONS)
+            for statement in _ALTER_EXECUTION_USAGE:
+                cursor.execute(statement)
             cursor.execute(_CREATE_EXECUTION_INDEX)
             cursor.execute(_CREATE_ARTIFACTS)
 
@@ -459,6 +479,9 @@ class PostgresStorage:
                         stored.output_hash,
                         stored.started_at,
                         stored.finished_at,
+                        stored.tokens,
+                        stored.cost_usd,
+                        stored.latency_ms,
                     ),
                 )
         except RunNotFoundError:
@@ -528,7 +551,12 @@ def _run_from_row(row: Sequence[Any]) -> RunRecord:
 
 
 def _execution_from_row(row: Sequence[Any]) -> NodeExecutionRecord:
-    run_id, node_id, input_hash, status, upstream_ids, output_hash, started_at, finished_at = row
+    if len(row) < 8:
+        raise StorageError("node execution row is incomplete")
+    run_id, node_id, input_hash, status, upstream_ids, output_hash, started_at, finished_at = row[:8]
+    tokens = 0 if len(row) < 9 or row[8] is None else int(row[8])
+    cost_usd = 0.0 if len(row) < 10 or row[9] is None else float(row[9])
+    latency_ms = 0.0 if len(row) < 11 or row[10] is None else float(row[10])
     loaded_upstream = [] if upstream_ids is None else _load_json(upstream_ids)
     if not isinstance(loaded_upstream, list):
         raise StorageError("upstream_ids must be a JSON array")
@@ -541,6 +569,9 @@ def _execution_from_row(row: Sequence[Any]) -> NodeExecutionRecord:
         output_hash=output_hash,
         started_at=_as_optional_datetime(started_at, "started_at"),
         finished_at=_as_optional_datetime(finished_at, "finished_at"),
+        tokens=tokens,
+        cost_usd=cost_usd,
+        latency_ms=latency_ms,
     )
 
 

@@ -49,6 +49,8 @@ engine.invalidate("explain")</code></pre>
   <li><code>tracker=</code> reuse a <code>CausalGraphTracker</code> if you manage hashes yourself.</li>
   <li><code>clock=</code> inject a clock for tests. The engine clock stamps records. The budget tracker uses its own monotonic clock unless you pass <code>BudgetTracker(policy, clock=...)</code>.</li>
   <li><code>budget=</code> pass an existing tracker instead of <code>budget_policy</code>. Do not pass both.</li>
+  <li><code>replay_scope=</code> ledger scope for side effects. Defaults to <code>run_id</code>. Reuse the original run id to share receipts across engines.</li>
+  <li><code>effects=</code> pass an existing <code>SideEffectLedger</code> so retries and later engines see the same receipts.</li>
 </ul>
 
         <div class="pager" id="pager"></div>

@@ -18,18 +18,23 @@
 <h2>Properties</h2>
 <ul>
   <li><code>mode</code> — get or set the execution mode</li>
-  <li><code>storage</code>, <code>tracker</code>, <code>budget</code></li>
+  <li><code>storage</code>, <code>tracker</code>, <code>budget</code>, <code>effects</code></li>
   <li><code>partial</code> — true after synthesis completes following a prune</li>
-  <li><code>run_id</code>, <code>graph_id</code></li>
+  <li><code>run_id</code>, <code>graph_id</code>, <code>replay_scope</code></li>
 </ul>
 <h2>Methods</h2>
 <ul>
   <li><code>before_step(...)</code> returns <code>StepDecision</code></li>
   <li><code>after_step(node_id, output)</code> stores the live result</li>
+  <li><code>fail_step(node_id)</code> records failure and releases the reservation</li>
   <li><code>invalidate(node_id)</code> dirties the downstream cone</li>
   <li><code>invalidation_set()</code> returns dirty node ids</li>
-  <li><code>pending_guard(node_id)</code> returns the in-flight guard</li>
+  <li><code>pending_guard(node_id)</code> returns the in-flight budget guard</li>
+  <li><code>pending_effect_guard(node_id)</code> returns the in-flight effect guard</li>
+  <li><code>telemetry()</code> returns node-visit telemetry</li>
+  <li><code>run_summary()</code> returns a <code>RunSummary</code></li>
 </ul>
+<p><code>diff_runs(baseline, candidate)</code> compares two summaries: replayed vs live vs pruned nodes, side effects skipped, and budget saved.</p>
 <h2>BudgetGuard</h2>
 <ul>
   <li><code>degrade_level</code>, <code>reserved_tokens</code>, <code>reserved_cost_usd</code></li>
@@ -37,6 +42,8 @@
   <li><code>report_usage(tokens, cost_usd)</code></li>
 </ul>
 <p><code>current_budget_guard()</code> returns the guard for the node that is executing, or <code>None</code>.</p>
+<h2>SideEffectGuard</h2>
+<p><code>run_effect(effect_key, fn, tokens=0, cost_usd=0.0)</code> returns a committed receipt or runs <code>fn</code>. <code>current_effect_guard()</code> returns the guard for the node that is executing, or <code>None</code>.</p>
 
         <div class="pager" id="pager"></div>
       </article>

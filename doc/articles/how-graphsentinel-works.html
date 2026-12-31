@@ -18,7 +18,7 @@
 <h2>Roles</h2>
 <ul>
   <li>Adapters extract the slice and translate replay, execute, and prune into host return values.</li>
-  <li><code>SentinelEngine</code> hashes inputs, consults storage and the dirty set, and owns the budget guard.</li>
+  <li><code>SentinelEngine</code> hashes inputs, consults storage and the dirty set, and owns the budget and side-effect guards.</li>
   <li><code>CausalGraphTracker</code> remembers edges and the dirty cone for one run.</li>
   <li>Storage keeps artifacts by hash and execution rows by run.</li>
 </ul>
@@ -36,11 +36,11 @@ flowchart TD
     admit --> prune["Return fallback or bypass"]
 </div>
 <h2>What replay does not do</h2>
-<p>A replay does not call the node and does not reserve budget. That is why a cache hit can still succeed after the latency deadline.</p>
+<p>A replay does not call the node and does not reserve budget. That is why a cache hit can still succeed after the latency deadline. Telemetry records <code>execution_mode="REPLAYED"</code> with 0 new charges, and the original execution record keeps its historical cost and latency. If a node does run again, committed <code>run_effect</code> receipts are returned without charging telemetry a second time.</p>
 <h2>What a prune does not do</h2>
 <p>A prune skips only the current node. Later nodes are still visited. A synthesis node can still run. If synthesis completes after any prune, the run status becomes <code>PARTIAL</code>.</p>
 <h2>Where to go next</h2>
-<p>Read <a href="hashing-and-memoization.html">Hashing and memoization</a>, <a href="causal-invalidation.html">Causal invalidation</a>, and <a href="how-budgeting-works.html">How budgeting works</a>.</p>
+<p>Read <a href="hashing-and-memoization.html">Hashing and memoization</a>, <a href="causal-invalidation.html">Causal invalidation</a>, <a href="how-budgeting-works.html">How budgeting works</a>, and <a href="side-effects.html">How side effects work</a>.</p>
 
         <div class="pager" id="pager"></div>
       </article>

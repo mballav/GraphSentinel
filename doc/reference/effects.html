@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Side-effect API · GraphSentinel</title>
+  <link rel="stylesheet" href="../css/docs.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+</head>
+<body data-root=".." data-page="reference/effects.html">
+  <div class="layout">
+    <nav class="sidebar" id="sidebar" aria-label="Documentation"></nav>
+    <main class="content">
+      <article class="paper">
+        
+<h1>Side-effect API</h1>
+<h2>SideEffectLedger</h2>
+<ul>
+  <li>Keys: <code>(scope, node_id, input_hash, effect_key)</code></li>
+  <li><code>get</code>, <code>committed_receipt</code>, <code>list_records</code></li>
+  <li><code>audit_log()</code>, <code>telemetry()</code></li>
+  <li><code>charged_tokens()</code>, <code>charged_cost_usd()</code>, <code>charged_latency_ms()</code></li>
+</ul>
+<h2>SideEffectGuard</h2>
+<ul>
+  <li><code>run_effect(effect_key, fn, tokens=0, cost_usd=0.0)</code></li>
+  <li><code>replayed_keys</code>, <code>executed_keys</code>, <code>was_replayed(effect_key)</code></li>
+  <li>Visit charges: <code>charged_tokens</code>, <code>charged_cost_usd</code>, <code>charged_latency_ms</code></li>
+</ul>
+<p><code>current_effect_guard()</code> returns the guard bound by the adapter, or <code>None</code>.</p>
+<h2>Statuses</h2>
+<p><code>EffectStatus</code>: <code>pending</code>, <code>committed</code>, <code>failed</code>. <code>EffectOutcome</code>: <code>executed</code>, <code>replayed</code>, <code>rolled_back</code>.</p>
+
+        <div class="pager" id="pager"></div>
+      </article>
+    </main>
+  </div>
+  <script src="../js/nav.js"></script>
+  <script src="../js/docs.js"></script>
+</body>
+</html>

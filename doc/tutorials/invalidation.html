@@ -25,7 +25,7 @@
 <pre><code>engine.mode = "PARTIAL_REEXEC"
 engine.invalidate("explain")
 app.invoke(state)</code></pre>
-<p>Clean siblings still replay. After a dirty node executes, <code>after_step</code> clears only that node's dirty bit.</p>
+<p>Clean siblings still replay. After a dirty node executes, <code>after_step</code> clears only that node's dirty bit. If that node wraps writes with <code>run_effect</code>, a committed receipt for the same input hash is reused instead of repeating the write.</p>
 <div class="mermaid">
 flowchart TD
     change["Hash change or invalidate"] --> cone["Mark node and downstream dirty"]

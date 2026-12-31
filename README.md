@@ -4,6 +4,8 @@ Framework-neutral runtime add-on for GenAI graph execution. The core hashes node
 
 An optional run budget sits on the same path. On a cache miss the engine reserves tokens and cost, then tells the node to run normally, run degraded, or skip.
 
+A side-effect ledger sits on the same execute path. Nodes wrap external API calls, DB/S3 writes, and tool calls with `run_effect`. A committed receipt is reused on retry or re-execution, and replayed effects do not charge tokens, cost, or latency again.
+
 Published HTML documentation lives in [`doc/index.html`](doc/index.html). Serve that folder with any static file server.
 
 ## Modules
@@ -11,10 +13,11 @@ Published HTML documentation lives in [`doc/index.html`](doc/index.html). Serve 
 | Module | Role |
 | --- | --- |
 | `graphsentinel.core.hashing` | Canonical JSON, `compute_input_hash`, `CausalGraphTracker` |
-| `graphsentinel.core.models` | `RunRecord`, `NodeExecutionRecord`, `MemoizedArtifact` |
+| `graphsentinel.core.models` | `RunRecord`, `NodeExecutionRecord`, `MemoizedArtifact`, `TelemetryRecord`, `RunSummary` |
 | `graphsentinel.core.storage` | `StorageBackend`, `InMemoryStorage`, `PostgresStorage` |
 | `graphsentinel.core.engine` | `SentinelEngine.before_step` / `after_step` in `LIVE`, `REPLAY_EXACT`, and `PARTIAL_REEXEC` |
 | `graphsentinel.core.budget` | `BudgetPolicy` and `BudgetTracker` for token, cost, and latency limits |
+| `graphsentinel.core.effects` | `SideEffectLedger` and `SideEffectGuard.run_effect` for replay-safe external calls |
 | `graphsentinel.adapters` | `FrameworkAdapter`, LangGraph node wrapper, LlamaIndex `@step` wrapper |
 
 ## How GraphSentinel works
@@ -78,7 +81,8 @@ A live call stores its result:
 flowchart TD
     execute["EXECUTE or EXECUTE degraded"] --> scale["Degraded node may call guard.scale"]
     scale --> runNode["Adapter calls the node"]
-    runNode --> report["Node may report usage"]
+    runNode --> effect["Node may call guard.run_effect"]
+    effect --> report["Node may report usage"]
     report --> after["after_step stores artifact"]
     after --> nextC["Host continues"]
 ```
@@ -184,11 +188,11 @@ The engine returns one of three step actions.
 
 | Step action | When it is chosen | What the adapter does |
 | --- | --- | --- |
-| `REPLAY_HIT` | An artifact exists for this `input_hash` and the node is not dirty | Return the cached output. Do not call the node. Do not reserve budget. |
+| `REPLAY_HIT` | An artifact exists for this `input_hash` and the node is not dirty | Return the cached output. Do not call the node. Do not reserve budget. Telemetry records `execution_mode="REPLAYED"` with 0 new token or cost charges. |
 | `EXECUTE` | Cache miss or dirty node, and the mode allows a live call | Call the node, then `after_step`. |
 | `PRUNE_SKIP` | Budget admission refused this cache miss | Skip the node and return a placeholder. |
 
-Replay is checked before budget. A stored result can still be reused after tokens, cost, or time are exhausted.
+Replay is checked before budget. A stored result can still be reused after tokens, cost, or time are exhausted. The original execution record keeps its historical token, cost, and latency attribution. `engine.run_summary()` and `diff_runs()` report replayed, live, and pruned nodes, skipped side effects, and budget saved.
 
 If the visit is not a replay, the execution mode decides whether a live call is allowed:
 
@@ -200,7 +204,24 @@ If the visit is not a replay, the execution mode decides whether a live call is 
 
 ### 5. Run the node
 
-On `EXECUTE`, the adapter binds a `BudgetGuard` for the duration of the call. The node can read it with `current_budget_guard()`. If the budget action is `RUN_DEGRADED`, the guard carries `degrade_level` 1 or 2. GraphSentinel does not rewrite `max_tokens` or retrieval `top_k` by itself. The node shrinks those values if it chooses to, typically with `guard.scale(...)`.
+On `EXECUTE`, the adapter binds a `BudgetGuard` and a `SideEffectGuard` for the duration of the call. The node can read them with `current_budget_guard()` and `current_effect_guard()`. If the budget action is `RUN_DEGRADED`, the budget guard carries `degrade_level` 1 or 2. GraphSentinel does not rewrite `max_tokens` or retrieval `top_k` by itself. The node shrinks those values if it chooses to, typically with `guard.scale(...)`.
+
+While the node runs, wrap each external operation:
+
+```python
+from graphsentinel import current_effect_guard
+
+effect_guard = current_effect_guard()
+if effect_guard is not None:
+    receipt = effect_guard.run_effect(
+        "s3.put",
+        lambda: s3.put(key, body),
+        tokens=0,
+        cost_usd=0.0,
+    )
+```
+
+A committed key returns the stored receipt and does not call the function again. That covers a retry after a partial failure, a `PARTIAL_REEXEC` visit of the same `(replay_scope, node_id, input_hash, effect_key)`, and a later engine that reuses the original `replay_scope`. If the callable raises, the attempt is rolled back and a later retry may run it again.
 
 After the node returns, it may report actual usage:
 
@@ -213,7 +234,9 @@ if guard is not None:
 
 The adapter then calls `after_step`. The engine settles the reservation, stores the output as a `MemoizedArtifact` keyed by `input_hash`, records the node as `COMPLETED`, and clears that node's dirty bit. Artifacts are global to storage, so a later run with the same hash can replay them.
 
-If the node never reports usage, settlement uses the reserved estimate.
+If the node never reports usage, settlement uses effect telemetry when every keyed effect on this visit was replayed (charge 0) or when newly executed effects recorded tokens or cost. Otherwise it uses the reserved estimate.
+
+If the node raises, the adapter calls `fail_step`. That records `FAILED`, releases the budget reservation without settling it, and leaves committed receipts in the ledger for the retry.
 
 ### 6. Skip a node
 
@@ -420,8 +443,9 @@ graphsentinel/
     hashing.py    # canonical serializer, input hash, causal invalidation
     models.py     # run, node execution, and artifact records
     storage.py    # StorageBackend, InMemoryStorage, PostgresStorage
-    engine.py     # SentinelEngine, BudgetGuard
+    engine.py     # SentinelEngine, BudgetGuard, SideEffectGuard binding
     budget.py     # BudgetPolicy, BudgetTracker, BudgetAction
+    effects.py    # SideEffectLedger, run_effect, telemetry audit
   adapters/
     base.py       # FrameworkAdapter
     langgraph.py  # StateGraph node wrapper
@@ -430,7 +454,9 @@ graphsentinel/
     test_memoization.py
     test_engine.py
     test_budget.py
+    test_effects.py
+    test_replay_accounting.py
     test_adapters.py
 ```
 
-Replay-safe side-effect accounting is a later layer. Hash, storage, replay, and budget rules stay in the core.
+Hash, storage, replay, budget, and side-effect rules stay in the core.

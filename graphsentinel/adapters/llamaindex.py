@@ -10,7 +10,8 @@ annotations::
 
 The engine stores a JSON payload. On a replay hit the wrapper builds the
 original event class again and returns it, so the workflow routes it the
-same way as a live return.
+same way as a live return. While the step runs, ``current_effect_guard()``
+exposes ``run_effect``. A raised step calls ``fail_step``.
 """
 
 from __future__ import annotations
@@ -23,7 +24,12 @@ from typing import Any, Union, get_args, get_origin, get_type_hints
 from workflows.events import Event
 
 from graphsentinel.adapters.base import FrameworkAdapter
-from graphsentinel.core.engine import bind_budget_guard, reset_budget_guard
+from graphsentinel.core.engine import (
+    bind_budget_guard,
+    bind_effect_guard,
+    reset_budget_guard,
+    reset_effect_guard,
+)
 from graphsentinel.core.models import StepAction
 
 
@@ -204,11 +210,16 @@ class LlamaIndexAdapter(FrameworkAdapter):
                             f"step {node_id!r} was pruned and needs a bypass event"
                         )
                     return bypass
-                token = bind_budget_guard(self.engine.pending_guard(node_id))
+                budget_token = bind_budget_guard(self.engine.pending_guard(node_id))
+                effect_token = bind_effect_guard(self.engine.pending_effect_guard(node_id))
                 try:
                     result = await func(*args, **kwargs)
+                except Exception:
+                    self.engine.fail_step(node_id)
+                    raise
                 finally:
-                    reset_budget_guard(token)
+                    reset_effect_guard(effect_token)
+                    reset_budget_guard(budget_token)
                 self.commit(node_id, _dump_result(result))
                 return result
 

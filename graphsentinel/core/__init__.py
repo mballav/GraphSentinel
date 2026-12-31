@@ -1,11 +1,21 @@
 """Framework-neutral GraphSentinel core."""
 
 from graphsentinel.core.budget import BudgetAction, BudgetDecision, BudgetPolicy, BudgetTracker
+from graphsentinel.core.effects import (
+    EffectOutcome,
+    EffectStatus,
+    SideEffectAuditEntry,
+    SideEffectGuard,
+    SideEffectLedger,
+    SideEffectRecord,
+)
 from graphsentinel.core.engine import (
     BudgetGuard,
     ReplayUnavailable,
     SentinelEngine,
     current_budget_guard,
+    current_effect_guard,
+    diff_runs,
 )
 from graphsentinel.core.hashing import (
     INPUT_HASH_DOMAIN,
@@ -21,9 +31,12 @@ from graphsentinel.core.models import (
     MemoizedArtifact,
     NodeExecutionRecord,
     NodeStatus,
+    RunDiff,
     RunRecord,
+    RunSummary,
     StepAction,
     StepDecision,
+    TelemetryRecord,
 )
 from graphsentinel.core.storage import (
     InMemoryStorage,
@@ -42,6 +55,8 @@ __all__ = [
     "BudgetTracker",
     "CanonicalizationError",
     "CausalGraphTracker",
+    "EffectOutcome",
+    "EffectStatus",
     "ExecutionMode",
     "InMemoryStorage",
     "MemoizedArtifact",
@@ -49,16 +64,25 @@ __all__ = [
     "NodeStatus",
     "PostgresStorage",
     "ReplayUnavailable",
+    "RunDiff",
     "RunNotFoundError",
     "RunRecord",
+    "RunSummary",
     "SentinelEngine",
+    "SideEffectAuditEntry",
+    "SideEffectGuard",
+    "SideEffectLedger",
+    "SideEffectRecord",
     "StepAction",
     "StepDecision",
     "StorageBackend",
     "StorageError",
+    "TelemetryRecord",
     "canonical_json",
     "current_budget_guard",
+    "current_effect_guard",
     "compute_input_hash",
+    "diff_runs",
     "from_jsonable",
     "to_jsonable",
 ]

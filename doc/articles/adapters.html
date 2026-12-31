@@ -22,16 +22,18 @@ flowchart TD
     replay -->|yes| restore["Return cached delta or rebuilt event"]
     replay -->|no| prune{"PRUNE_SKIP?"}
     prune -->|yes| placeholder["LangGraph fallback or LlamaIndex bypass"]
-    prune -->|no| bind["Bind BudgetGuard"]
+    prune -->|no| bind["Bind BudgetGuard and SideEffectGuard"]
     bind --> node["Call original node"]
-    node --> commit["after_step stores output"]
+    node --> fail{"Node raised?"}
+    fail -->|yes| failed["fail_step releases reservation"]
+    fail -->|no| commit["after_step stores output"]
 </div>
 <h2>LangGraph</h2>
 <p>The wrapper slices state by <code>reads</code>. A replay returns the stored state delta. A prune returns <code>fallback</code> or <code>{}</code>. The original node still receives state and, if it accepts it, config.</p>
 <h2>LlamaIndex</h2>
 <p>The wrapper finds workflow events, hashes the selected fields, and on replay rebuilds the annotated return event. A prune must return <code>bypass</code>. Steps must return an <code>Event</code> so the payload can be stored and restored.</p>
 <h2>Budget guard visibility</h2>
-<p>While the node runs, the adapter binds the guard in a context variable. <code>current_budget_guard()</code> returns it. After the call, the adapter resets the guard and commits the output.</p>
+<p>While the node runs, the adapter binds the budget and effect guards in context variables. <code>current_budget_guard()</code> and <code>current_effect_guard()</code> return them. After the call, the adapter resets the guards and commits the output. If the node raises, the adapter calls <code>fail_step</code>.</p>
 
         <div class="pager" id="pager"></div>
       </article>

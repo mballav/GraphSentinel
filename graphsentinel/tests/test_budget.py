@@ -174,3 +174,13 @@ def test_concurrent_reservations_cannot_oversubscribe_the_budget() -> None:
 def test_policy_rejects_a_reserve_larger_than_the_limit() -> None:
     with pytest.raises(ValueError, match="synthesis_reserve_tokens"):
         _policy(synthesis_reserve_tokens=101)
+
+
+def test_release_drops_a_reservation_without_settling_usage() -> None:
+    tracker = BudgetTracker(_policy(synthesis_reserve_tokens=0, synthesis_reserve_cost=0.0))
+    tracker.reserve("retrieve", tokens=40, cost_usd=0.4)
+    assert tracker.committed_tokens() == 40
+    tracker.release("retrieve")
+    assert tracker.committed_tokens() == 0
+    again = tracker.reserve("retrieve", tokens=40, cost_usd=0.4)
+    assert again.reserved_tokens == 40

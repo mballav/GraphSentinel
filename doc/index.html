@@ -14,7 +14,7 @@
       <article class="paper">
         
 <h1>GraphSentinel documentation</h1>
-<p class="lede">GraphSentinel is a framework-neutral runtime add-on for GenAI graph execution. It memoizes node outputs, invalidates the downstream cone when inputs change, and can enforce a run-wide token, cost, and latency budget.</p>
+<p class="lede">GraphSentinel is a framework-neutral runtime add-on for GenAI graph execution. It memoizes node outputs, invalidates the downstream cone when inputs change, can enforce a run-wide token, cost, and latency budget, and reuses committed side-effect receipts on retry or re-execution.</p>
 <div class="cards">
   <a class="card" href="getting-started/introduction.html"><strong>Introduction</strong>A plain-language tour of what GraphSentinel is.</a>
   <a class="card" href="getting-started/installation.html"><strong>Installation</strong>Install the core package and optional extras.</a>
@@ -28,6 +28,7 @@
   <li>Execution mode: <code>LIVE</code>, <code>REPLAY_EXACT</code>, <code>PARTIAL_REEXEC</code></li>
   <li>Per-node slice, parents, estimates, synthesis, skippable, fallback or bypass</li>
   <li>Budget policy: token, cost, latency, synthesis reserve, degradation ratio, partial runs</li>
+  <li>Side effects: <code>replay_scope</code>, shared <code>SideEffectLedger</code>, <code>run_effect</code> keys</li>
 </ul>
 <p>The left sidebar lists every topic. Each item is a link. Start with the <a href="getting-started/introduction.html">Introduction</a> if you want a plain-language tour first.</p>
 

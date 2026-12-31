@@ -25,7 +25,7 @@ flowchart TD
 <h2>Runs</h2>
 <p>Creating an engine writes a run with metadata <code>mode</code> and <code>status=OK</code>. If synthesis finishes after a prune, the engine rewrites status to <code>PARTIAL</code>.</p>
 <h2>Executions</h2>
-<p>Each visit records status <code>completed</code>, <code>replayed</code>, or <code>pruned</code>, plus the input hash and upstream ids. A prune stores a bookkeeping payload <code>{"pruned": true, "node_id": ...}</code>. That payload is not the adapter fallback.</p>
+<p>Each visit records status <code>completed</code>, <code>replayed</code>, <code>pruned</code>, or <code>failed</code>, plus the input hash and upstream ids. A prune stores a bookkeeping payload <code>{"pruned": true, "node_id": ...}</code>. That payload is not the adapter fallback.</p>
 <h2>Artifacts</h2>
 <p>Only successful live executions write artifacts. Payloads go through canonical JSON so memory and PostgreSQL round-trip the same values, including integer mapping keys.</p>
 <h2>PostgreSQL transactions</h2>

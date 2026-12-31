@@ -21,13 +21,16 @@
   <li><code>decide(...)</code> returns an action without holding budget</li>
   <li><code>reserve(node_id, ...)</code> decides and holds a grant</li>
   <li><code>record_usage(node_id, tokens, cost_usd)</code> settles a reservation</li>
+  <li><code>release(node_id)</code> drops a reservation without settling usage</li>
+  <li><code>note_replay(tokens, cost_usd)</code> records skipped historical usage without charging it</li>
   <li><code>committed_tokens()</code>, <code>committed_cost_usd()</code></li>
+  <li><code>saved_tokens()</code>, <code>saved_cost_usd()</code></li>
   <li><code>elapsed_ms()</code>, <code>deadline_exceeded()</code>, <code>degrade_level()</code></li>
 </ul>
 <h2>BudgetDecision</h2>
 <p>Fields: <code>action</code>, <code>degrade_level</code>, <code>reserved_tokens</code>, <code>reserved_cost_usd</code>, <code>reason</code>.</p>
 <h2>Estimate rules</h2>
-<p>Admission estimates require positive tokens and positive cost. Settlement allows zero. A second reservation for the same node id is rejected until settlement.</p>
+<p>Admission estimates require positive tokens and positive cost. Settlement allows zero. A second reservation for the same node id is rejected until settlement or <code>release</code>.</p>
 
         <div class="pager" id="pager"></div>
       </article>

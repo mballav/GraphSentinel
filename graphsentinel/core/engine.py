@@ -16,6 +16,16 @@ When a budget is configured, a cache miss is reserved before the node runs.
 ``RUN_DEGRADED`` exposes ``degrade_level`` on the step's ``BudgetGuard``.
 ``PRUNE_SKIP`` skips the node. If synthesis later runs, the run is marked
 ``PARTIAL``.
+
+On ``EXECUTE`` the engine also binds a ``SideEffectGuard``. Nodes wrap
+external calls with ``guard.run_effect(effect_key, fn)``. A committed
+receipt is reused on retry or re-execution; a failed call is rolled back.
+``fail_step`` releases an unsettled budget reservation so a retry can
+reserve again without double-charging the failed attempt.
+
+A ``REPLAY_HIT`` writes telemetry with ``execution_mode="REPLAYED"`` and
+charges 0 new tokens or cost. The original execution record keeps its
+historical token, cost, and latency attribution.
 """
 
 from __future__ import annotations
@@ -28,17 +38,21 @@ from datetime import datetime, timezone
 from typing import Any
 
 from graphsentinel.core.budget import BudgetAction, BudgetPolicy, BudgetTracker
+from graphsentinel.core.effects import EffectStatus, SideEffectGuard, SideEffectLedger
 from graphsentinel.core.hashing import CausalGraphTracker, canonical_json, compute_input_hash
 from graphsentinel.core.models import (
     ExecutionMode,
     MemoizedArtifact,
     NodeExecutionRecord,
     NodeStatus,
+    RunDiff,
     RunRecord,
+    RunSummary,
     StepAction,
     StepDecision,
+    TelemetryRecord,
 )
-from graphsentinel.core.storage import StorageBackend
+from graphsentinel.core.storage import RunNotFoundError, StorageBackend
 
 
 class ReplayUnavailable(Exception):
@@ -97,6 +111,11 @@ _CURRENT_GUARD: ContextVar[BudgetGuard | None] = ContextVar(
     default=None,
 )
 
+_CURRENT_EFFECT_GUARD: ContextVar[SideEffectGuard | None] = ContextVar(
+    "graphsentinel_effect_guard",
+    default=None,
+)
+
 
 def current_budget_guard() -> BudgetGuard | None:
     """Return the budget handle for the node that is executing, if any."""
@@ -116,6 +135,24 @@ def reset_budget_guard(token: Any) -> None:
     _CURRENT_GUARD.reset(token)
 
 
+def current_effect_guard() -> SideEffectGuard | None:
+    """Return the side-effect handle for the node that is executing, if any."""
+
+    return _CURRENT_EFFECT_GUARD.get()
+
+
+def bind_effect_guard(guard: SideEffectGuard | None) -> Any:
+    """Install ``guard`` for the current context and return a reset token."""
+
+    return _CURRENT_EFFECT_GUARD.set(guard)
+
+
+def reset_effect_guard(token: Any) -> None:
+    """Restore the effect handle that was active before ``bind_effect_guard``."""
+
+    _CURRENT_EFFECT_GUARD.reset(token)
+
+
 class _PendingStep:
     def __init__(
         self,
@@ -128,6 +165,7 @@ class _PendingStep:
         reserved_tokens: int,
         reserved_cost_usd: float,
         guard: BudgetGuard | None,
+        effect_guard: SideEffectGuard,
     ) -> None:
         self.input_hash = input_hash
         self.upstream_ids = upstream_ids
@@ -137,6 +175,7 @@ class _PendingStep:
         self.reserved_tokens = reserved_tokens
         self.reserved_cost_usd = reserved_cost_usd
         self.guard = guard
+        self.effect_guard = effect_guard
 
 
 def _output_hash(output: Any) -> str:
@@ -159,11 +198,17 @@ class SentinelEngine:
         clock: Callable[[], datetime] | None = None,
         budget: BudgetTracker | None = None,
         budget_policy: BudgetPolicy | None = None,
+        replay_scope: str | None = None,
+        effects: SideEffectLedger | None = None,
     ) -> None:
         if not isinstance(config_version, str):
             raise TypeError("config_version must be a string")
         if budget is not None and budget_policy is not None:
             raise ValueError("pass budget or budget_policy, not both")
+        if replay_scope is not None and (not isinstance(replay_scope, str) or replay_scope == ""):
+            raise ValueError("replay_scope must be a non-empty string")
+        if effects is not None and not isinstance(effects, SideEffectLedger):
+            raise TypeError("effects must be a SideEffectLedger")
         self._storage = storage
         self.run_id = run_id
         self.graph_id = graph_id
@@ -173,8 +218,13 @@ class SentinelEngine:
         self._tracker = tracker or CausalGraphTracker()
         self._clock = clock or (lambda: datetime.now(timezone.utc))
         self._budget = budget or (BudgetTracker(budget_policy) if budget_policy else None)
+        self._replay_scope = replay_scope or run_id
+        self._effects = effects or SideEffectLedger(clock=self._clock)
         self._lock = threading.Lock()
         self._pending: dict[str, _PendingStep] = {}
+        self._telemetry: list[TelemetryRecord] = []
+        self._side_effects_executed = 0
+        self._side_effects_skipped = 0
         self._pruned = False
         self._partial = False
         self._created_at = self._clock()
@@ -206,6 +256,16 @@ class SentinelEngine:
     @property
     def budget(self) -> BudgetTracker | None:
         return self._budget
+
+    @property
+    def effects(self) -> SideEffectLedger:
+        return self._effects
+
+    @property
+    def replay_scope(self) -> str:
+        """Ledger scope for side effects. Defaults to ``run_id``."""
+
+        return self._replay_scope
 
     @property
     def partial(self) -> bool:
@@ -263,15 +323,36 @@ class SentinelEngine:
             invalidated = node_id in self._tracker.dirty_nodes(self.run_id)
             artifact = self._storage.get_artifact(input_hash)
             if artifact is not None and not invalidated:
+                historical = self._historical_usage(node_id, input_hash)
+                skipped = self._committed_effect_count(node_id, input_hash)
+                self._side_effects_skipped += skipped
+                now = self._clock()
                 self._record(
                     node_id,
                     input_hash,
                     upstream,
                     NodeStatus.REPLAYED,
                     artifact.payload,
-                    started_at=self._clock(),
-                    finished_at=self._clock(),
+                    started_at=now,
+                    finished_at=now,
+                    tokens=historical[0],
+                    cost_usd=historical[1],
+                    latency_ms=historical[2],
                 )
+                self._note_telemetry(
+                    node_id,
+                    input_hash,
+                    execution_mode="REPLAYED",
+                    tokens=0,
+                    cost_usd=0.0,
+                    latency_ms=0.0,
+                    historical_tokens=historical[0],
+                    historical_cost_usd=historical[1],
+                    historical_latency_ms=historical[2],
+                    recorded_at=now,
+                )
+                if self._budget is not None:
+                    self._budget.note_replay(tokens=historical[0], cost_usd=historical[1])
                 self._pending.pop(node_id, None)
                 return StepDecision(
                     action=StepAction.REPLAY_HIT,
@@ -317,7 +398,10 @@ class SentinelEngine:
                     f"after_step called for {node_id!r} without an EXECUTE decision"
                 )
             finished_at = self._clock()
-            self._settle(node_id, pending)
+            tokens, cost = self._settle(node_id, pending)
+            latency_ms = _elapsed_ms(pending.started_at, finished_at)
+            self._side_effects_executed += len(pending.effect_guard.executed_keys)
+            self._side_effects_skipped += len(pending.effect_guard.replayed_keys)
             self._storage.save_artifact(
                 MemoizedArtifact(
                     input_hash=pending.input_hash,
@@ -335,11 +419,61 @@ class SentinelEngine:
                 output,
                 started_at=pending.started_at,
                 finished_at=finished_at,
+                tokens=tokens,
+                cost_usd=cost,
+                latency_ms=latency_ms,
+            )
+            self._note_telemetry(
+                node_id,
+                pending.input_hash,
+                execution_mode="LIVE",
+                tokens=tokens,
+                cost_usd=cost,
+                latency_ms=latency_ms,
+                recorded_at=finished_at,
             )
             self._pending.pop(node_id, None)
             self._tracker.clear_dirty(self.run_id, [node_id])
             if pending.is_synthesis and self._pruned:
                 self._mark_partial()
+            return record
+
+    def fail_step(self, node_id: str) -> NodeExecutionRecord:
+        """Abandon an in-flight ``EXECUTE`` after the node raises.
+
+        The budget reservation is released without settling usage, committed
+        side effects stay in the ledger, and the node remains eligible for a
+        retry. The dirty bit is left unchanged.
+        """
+
+        with self._lock:
+            pending = self._pending.get(node_id)
+            if pending is None:
+                raise RuntimeError(
+                    f"fail_step called for {node_id!r} without an EXECUTE decision"
+                )
+            finished_at = self._clock()
+            if self._budget is not None:
+                self._budget.release(node_id)
+            record = self._record(
+                node_id,
+                pending.input_hash,
+                pending.upstream_ids,
+                NodeStatus.FAILED,
+                {"failed": True, "node_id": node_id},
+                started_at=pending.started_at,
+                finished_at=finished_at,
+            )
+            self._note_telemetry(
+                node_id,
+                pending.input_hash,
+                execution_mode="FAILED",
+                tokens=0,
+                cost_usd=0.0,
+                latency_ms=_elapsed_ms(pending.started_at, finished_at),
+                recorded_at=finished_at,
+            )
+            self._pending.pop(node_id, None)
             return record
 
     def _admit(
@@ -384,6 +518,15 @@ class SentinelEngine:
                     started_at=self._clock(),
                     finished_at=self._clock(),
                 )
+                self._note_telemetry(
+                    node_id,
+                    input_hash,
+                    execution_mode="PRUNED",
+                    tokens=0,
+                    cost_usd=0.0,
+                    latency_ms=0.0,
+                    recorded_at=self._clock(),
+                )
                 return StepDecision(
                     action=StepAction.PRUNE_SKIP,
                     input_hash=input_hash,
@@ -400,6 +543,13 @@ class SentinelEngine:
                 reserved_tokens=reserved_tokens,
                 reserved_cost_usd=reserved_cost,
             )
+        effect_guard = SideEffectGuard(
+            self._effects,
+            scope=self._replay_scope,
+            node_id=node_id,
+            input_hash=input_hash,
+            mode=self._mode.value,
+        )
         self._pending[node_id] = _PendingStep(
             input_hash=input_hash,
             upstream_ids=upstream,
@@ -409,6 +559,7 @@ class SentinelEngine:
             reserved_tokens=reserved_tokens,
             reserved_cost_usd=reserved_cost,
             guard=guard,
+            effect_guard=effect_guard,
         )
         return StepDecision(
             action=StepAction.EXECUTE,
@@ -427,15 +578,45 @@ class SentinelEngine:
                 return None
             return pending.guard
 
-    def _settle(self, node_id: str, pending: _PendingStep) -> None:
-        if self._budget is None:
-            return
+    def pending_effect_guard(self, node_id: str) -> SideEffectGuard | None:
+        """Return the side-effect handle created for an in-flight ``EXECUTE``."""
+
+        with self._lock:
+            pending = self._pending.get(node_id)
+            if pending is None:
+                return None
+            return pending.effect_guard
+
+    def telemetry(self) -> list[TelemetryRecord]:
+        """Return node-visit telemetry in the order it was recorded."""
+
+        with self._lock:
+            return list(self._telemetry)
+
+    def run_summary(self) -> RunSummary:
+        """Summarize the latest outcome of every node visited in this run."""
+
+        with self._lock:
+            return self._run_summary_locked()
+
+    def _settle(self, node_id: str, pending: _PendingStep) -> tuple[int, float]:
         tokens = pending.reserved_tokens
         cost = pending.reserved_cost_usd
+        effect_guard = pending.effect_guard
         if pending.guard is not None and pending.guard.reported_tokens is not None:
             tokens = pending.guard.reported_tokens
             cost = pending.guard.reported_cost_usd or 0.0
-        self._budget.record_usage(node_id, tokens=tokens, cost_usd=cost)
+        elif effect_guard.replayed_keys and not effect_guard.executed_keys:
+            tokens = 0
+            cost = 0.0
+        elif effect_guard.executed_keys and (
+            effect_guard.charged_tokens or effect_guard.charged_cost_usd
+        ):
+            tokens = effect_guard.charged_tokens
+            cost = effect_guard.charged_cost_usd
+        if self._budget is not None:
+            self._budget.record_usage(node_id, tokens=tokens, cost_usd=cost)
+        return tokens, cost
 
     def _mark_partial(self) -> None:
         self._partial = True
@@ -461,6 +642,9 @@ class SentinelEngine:
         *,
         started_at: datetime,
         finished_at: datetime,
+        tokens: int = 0,
+        cost_usd: float = 0.0,
+        latency_ms: float = 0.0,
     ) -> NodeExecutionRecord:
         record = NodeExecutionRecord(
             run_id=self.run_id,
@@ -471,6 +655,149 @@ class SentinelEngine:
             output_hash=_output_hash(output),
             started_at=started_at,
             finished_at=finished_at,
+            tokens=tokens,
+            cost_usd=cost_usd,
+            latency_ms=latency_ms,
         )
         self._storage.save_node_execution(record)
         return record
+
+    def _note_telemetry(
+        self,
+        node_id: str,
+        input_hash: str,
+        *,
+        execution_mode: str,
+        tokens: int,
+        cost_usd: float,
+        latency_ms: float,
+        recorded_at: datetime,
+        historical_tokens: int = 0,
+        historical_cost_usd: float = 0.0,
+        historical_latency_ms: float = 0.0,
+    ) -> None:
+        self._telemetry.append(
+            TelemetryRecord(
+                scope=self._replay_scope,
+                node_id=node_id,
+                input_hash=input_hash,
+                tokens=tokens,
+                cost_usd=cost_usd,
+                latency_ms=latency_ms,
+                replayed=execution_mode == "REPLAYED",
+                recorded_at=recorded_at,
+                execution_mode=execution_mode,
+                run_id=self.run_id,
+                historical_tokens=historical_tokens,
+                historical_cost_usd=historical_cost_usd,
+                historical_latency_ms=historical_latency_ms,
+            )
+        )
+
+    def _historical_usage(self, node_id: str, input_hash: str) -> tuple[int, float, float]:
+        for run_id in (self.run_id, self._replay_scope):
+            try:
+                prior = self._storage.get_node_execution(run_id, node_id)
+            except RunNotFoundError:
+                prior = None
+            if prior is None:
+                continue
+            if prior.input_hash != input_hash and run_id != self.run_id:
+                continue
+            if prior.tokens or prior.cost_usd or prior.latency_ms:
+                return prior.tokens, prior.cost_usd, prior.latency_ms
+        for row in reversed(self._telemetry):
+            if row.node_id == node_id and row.input_hash == input_hash and row.execution_mode == "LIVE":
+                return row.tokens, row.cost_usd, row.latency_ms
+        return 0, 0.0, 0.0
+
+    def _committed_effect_count(self, node_id: str, input_hash: str) -> int:
+        return sum(
+            1
+            for record in self._effects.list_records(
+                scope=self._replay_scope,
+                node_id=node_id,
+                input_hash=input_hash,
+            )
+            if record.status is EffectStatus.COMMITTED
+        )
+
+    def _run_summary_locked(self) -> RunSummary:
+        live: list[str] = []
+        replayed: list[str] = []
+        pruned: list[str] = []
+        failed: list[str] = []
+        latency_ms = 0.0
+        tokens_saved = 0
+        cost_saved = 0.0
+        latency_saved = 0.0
+        latest: dict[str, TelemetryRecord] = {}
+        for row in self._telemetry:
+            latest[row.node_id] = row
+        for node_id, row in latest.items():
+            if row.execution_mode == "LIVE":
+                live.append(node_id)
+                latency_ms += row.latency_ms
+            elif row.execution_mode == "REPLAYED":
+                replayed.append(node_id)
+                tokens_saved += row.historical_tokens
+                cost_saved += row.historical_cost_usd
+                latency_saved += row.historical_latency_ms
+            elif row.execution_mode == "PRUNED":
+                pruned.append(node_id)
+            elif row.execution_mode == "FAILED":
+                failed.append(node_id)
+        tokens_charged = 0
+        cost_charged = 0.0
+        if self._budget is not None:
+            tokens_charged = self._budget.committed_tokens()
+            cost_charged = self._budget.committed_cost_usd()
+            tokens_saved = self._budget.saved_tokens()
+            cost_saved = self._budget.saved_cost_usd()
+        else:
+            tokens_charged = sum(row.tokens for row in self._telemetry if row.execution_mode == "LIVE")
+            cost_charged = sum(row.cost_usd for row in self._telemetry if row.execution_mode == "LIVE")
+        return RunSummary(
+            run_id=self.run_id,
+            live_nodes=tuple(sorted(live)),
+            replayed_nodes=tuple(sorted(replayed)),
+            pruned_nodes=tuple(sorted(pruned)),
+            failed_nodes=tuple(sorted(failed)),
+            side_effects_executed=self._side_effects_executed,
+            side_effects_skipped=self._side_effects_skipped,
+            tokens_charged=tokens_charged,
+            cost_usd_charged=cost_charged,
+            latency_ms=latency_ms,
+            tokens_saved=tokens_saved,
+            cost_usd_saved=cost_saved,
+            latency_ms_saved=latency_saved,
+        )
+
+
+def diff_runs(baseline: RunSummary, candidate: RunSummary) -> RunDiff:
+    """Compare a baseline summary with a later replay or re-execution."""
+
+    if not isinstance(baseline, RunSummary) or not isinstance(candidate, RunSummary):
+        raise TypeError("diff_runs requires two RunSummary values")
+    tokens_saved = candidate.tokens_saved
+    cost_saved = candidate.cost_usd_saved
+    if tokens_saved == 0 and cost_saved == 0.0:
+        tokens_saved = max(0, baseline.tokens_charged - candidate.tokens_charged)
+        cost_saved = max(0.0, baseline.cost_usd_charged - candidate.cost_usd_charged)
+    return RunDiff(
+        baseline_run_id=baseline.run_id,
+        candidate_run_id=candidate.run_id,
+        live_nodes=candidate.live_nodes,
+        replayed_nodes=candidate.replayed_nodes,
+        pruned_nodes=candidate.pruned_nodes,
+        side_effects_skipped=candidate.side_effects_skipped,
+        tokens_saved=tokens_saved,
+        cost_usd_saved=cost_saved,
+        latency_ms_saved=candidate.latency_ms_saved,
+        tokens_charged_delta=candidate.tokens_charged - baseline.tokens_charged,
+        cost_usd_charged_delta=candidate.cost_usd_charged - baseline.cost_usd_charged,
+    )
+
+
+def _elapsed_ms(started_at: datetime, finished_at: datetime) -> float:
+    return max(0.0, (finished_at - started_at).total_seconds() * 1000.0)

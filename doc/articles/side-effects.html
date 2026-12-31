@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How side effects work · GraphSentinel</title>
+  <link rel="stylesheet" href="../css/docs.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+</head>
+<body data-root=".." data-page="articles/side-effects.html">
+  <div class="layout">
+    <nav class="sidebar" id="sidebar" aria-label="Documentation"></nav>
+    <main class="content">
+      <article class="paper">
+        
+<h1>How side effects work</h1>
+<p class="lede">Memoized node outputs skip the node. Side-effect receipts skip an external call inside a node that still has to run.</p>
+<div class="mermaid">
+flowchart TD
+    run["run_effect(effect_key, fn)"] --> hit{"Committed receipt?"}
+    hit -->|yes| replay["Return receipt, audit replay, charge nothing"]
+    hit -->|no| exec["Run fn"]
+    exec --> ok{"Succeeded?"}
+    ok -->|yes| commit["Store receipt and charge telemetry once"]
+    ok -->|no| rollback["Roll back; retry may run fn again"]
+</div>
+<h2>When the node still runs</h2>
+<p>A cache hit never enters this path. A dirty <code>PARTIAL_REEXEC</code> node, a live retry after <code>fail_step</code>, or a new engine with the same <code>replay_scope</code> can call the node again. Without <code>run_effect</code>, that second call would repeat the write.</p>
+<h2>Failure rollback</h2>
+<p>A raised callable does not commit a receipt and does not add charged tokens, cost, or latency. The failed row stays as an audit record. The next <code>run_effect</code> for that key executes again.</p>
+<h2>What is not automatic</h2>
+<p>GraphSentinel does not wrap HTTP clients, databases, or tools for you. Only calls that go through <code>run_effect</code> are replay-safe.</p>
+
+        <div class="pager" id="pager"></div>
+      </article>
+    </main>
+  </div>
+  <script src="../js/nav.js"></script>
+  <script src="../js/docs.js"></script>
+</body>
+</html>

@@ -126,6 +126,8 @@ class BudgetTracker:
         self._lock = threading.Lock()
         self._settled_tokens = 0
         self._settled_cost = 0.0
+        self._saved_tokens = 0
+        self._saved_cost = 0.0
         self._reservations: dict[str, _Reservation] = {}
 
     def elapsed_ms(self) -> float:
@@ -155,6 +157,26 @@ class BudgetTracker:
 
         with self._lock:
             return self._committed_cost_locked()
+
+    def saved_tokens(self) -> int:
+        """Tokens attributed to replayed work and not charged again."""
+
+        with self._lock:
+            return self._saved_tokens
+
+    def saved_cost_usd(self) -> float:
+        """Cost attributed to replayed work and not charged again."""
+
+        with self._lock:
+            return self._saved_cost
+
+    def note_replay(self, *, tokens: int, cost_usd: float) -> None:
+        """Record historical usage skipped by a replay without charging it."""
+
+        self._check_estimate(tokens, cost_usd, allow_zero=True)
+        with self._lock:
+            self._saved_tokens += tokens
+            self._saved_cost += cost_usd
 
     def decide(
         self,
@@ -225,6 +247,20 @@ class BudgetTracker:
             del self._reservations[node_id]
             self._settled_tokens += tokens
             self._settled_cost += cost_usd
+
+    def release(self, node_id: str) -> None:
+        """Drop a reservation without adding settled usage.
+
+        Use this when a node fails before ``after_step``. A later retry can
+        reserve the same ``node_id`` again.
+        """
+
+        if not isinstance(node_id, str) or node_id == "":
+            raise ValueError("node_id must be a non-empty string")
+        with self._lock:
+            if node_id not in self._reservations:
+                raise ValueError(f"node {node_id!r} has no outstanding reservation")
+            del self._reservations[node_id]
 
     def _check_estimate(self, tokens: int, cost_usd: float, *, allow_zero: bool = False) -> None:
         _token_count(tokens, "tokens", positive=not allow_zero)

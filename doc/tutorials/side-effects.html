@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Replay-safe side effects · GraphSentinel</title>
+  <link rel="stylesheet" href="../css/docs.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+</head>
+<body data-root=".." data-page="tutorials/side-effects.html">
+  <div class="layout">
+    <nav class="sidebar" id="sidebar" aria-label="Documentation"></nav>
+    <main class="content">
+      <article class="paper">
+        
+<h1>Replay-safe side effects</h1>
+<p class="lede">Wrap every external call the node makes. A committed receipt is reused on retry, partial re-execution, or a later engine that shares the same ledger scope.</p>
+<pre><code>from graphsentinel import current_effect_guard
+
+def publish(state):
+    guard = current_effect_guard()
+    receipt = guard.run_effect(
+        "s3.put",
+        lambda: s3.put(state["key"], state["body"]),
+        tokens=0,
+        cost_usd=0.0,
+    )
+    return {"uri": receipt["uri"]}</code></pre>
+<h2>What the key means</h2>
+<p>The ledger stores one receipt per <code>(replay_scope, node_id, input_hash, effect_key)</code>. <code>replay_scope</code> defaults to <code>run_id</code>. Pass the original run id as <code>replay_scope</code> and share the same <code>SideEffectLedger</code> when a later engine should reuse those receipts.</p>
+<h2>Retries</h2>
+<p>If the node raises after a write, the adapter calls <code>fail_step</code>. The reservation is released, committed receipts stay, and the retry returns those receipts instead of writing again. If <code>fn</code> itself raises, that effect is rolled back and the retry may run it.</p>
+<h2>Budget and telemetry</h2>
+<p>A cache hit does not reserve budget. Telemetry for that visit uses <code>execution_mode="REPLAYED"</code> and charges 0. The original execution record keeps the historical tokens, cost, and latency. A retry that only replays effects settles zero unless the node reports usage. Pass <code>tokens</code> and <code>cost_usd</code> on <code>run_effect</code> so the ledger can charge a live call once and audit a later replay without charging again.</p>
+<h2>Compare two runs</h2>
+<pre><code>from graphsentinel import diff_runs
+
+live = engine.run_summary()
+engine.mode = "REPLAY_EXACT"
+# invoke the graph again
+print(diff_runs(live, engine.run_summary()))</code></pre>
+
+        <div class="pager" id="pager"></div>
+      </article>
+    </main>
+  </div>
+  <script src="../js/nav.js"></script>
+  <script src="../js/docs.js"></script>
+</body>
+</html>

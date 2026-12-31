@@ -50,7 +50,7 @@ page(
     "Overview",
     """
 <h1>GraphSentinel documentation</h1>
-<p class="lede">GraphSentinel is a framework-neutral runtime add-on for GenAI graph execution. It memoizes node outputs, invalidates the downstream cone when inputs change, and can enforce a run-wide token, cost, and latency budget.</p>
+<p class="lede">GraphSentinel is a framework-neutral runtime add-on for GenAI graph execution. It memoizes node outputs, invalidates the downstream cone when inputs change, can enforce a run-wide token, cost, and latency budget, and reuses committed side-effect receipts on retry or re-execution.</p>
 <div class="cards">
   <a class="card" href="getting-started/introduction.html"><strong>Introduction</strong>A plain-language tour of what GraphSentinel is.</a>
   <a class="card" href="getting-started/installation.html"><strong>Installation</strong>Install the core package and optional extras.</a>
@@ -64,6 +64,7 @@ page(
   <li>Execution mode: <code>LIVE</code>, <code>REPLAY_EXACT</code>, <code>PARTIAL_REEXEC</code></li>
   <li>Per-node slice, parents, estimates, synthesis, skippable, fallback or bypass</li>
   <li>Budget policy: token, cost, latency, synthesis reserve, degradation ratio, partial runs</li>
+  <li>Side effects: <code>replay_scope</code>, shared <code>SideEffectLedger</code>, <code>run_effect</code> keys</li>
 </ul>
 <p>The left sidebar lists every topic. Each item is a link. Start with the <a href="getting-started/introduction.html">Introduction</a> if you want a plain-language tour first.</p>
 """,
@@ -92,6 +93,7 @@ page(
   <li>A cache keyed by the step's real inputs, so an unchanged step can be replayed.</li>
   <li>A change tracker: when one step's inputs change, the steps that depend on it are marked dirty and recomputed.</li>
   <li>An optional budget guard for one run. It can let a step run normally, ask the step to do less work, or skip an optional step.</li>
+  <li>A side-effect guard. External calls wrapped with <code>run_effect</code> reuse a committed receipt on retry or re-execution.</li>
   <li>A small adapter layer for LangGraph and LlamaIndex, plus a core engine you can call yourself.</li>
   <li>A storage layer that can keep results in memory or in PostgreSQL.</li>
 </ul>
@@ -103,7 +105,7 @@ page(
   <li>It is not a full monitoring or billing product. It keeps a run ledger for admission decisions, not a company-wide cost report.</li>
   <li>It does not shrink a step by itself. When the budget is tight, the step must read the budget guard and choose smaller settings, such as a lower <code>top_k</code>.</li>
   <li>It does not cancel the rest of the graph when one step is skipped. Later steps are still visited and decided one by one.</li>
-  <li>It is not yet a replay-safe side-effect system. Treat stored outputs as values the step returned, not as a log of external writes.</li>
+  <li>It does not intercept external calls by itself. A step must wrap API calls, writes, and tools with <code>run_effect</code> or those calls can still repeat.</li>
 </ul>
 <h2>A small picture</h2>
 <p>Imagine a support graph with three steps: fetch documents, collect a quote, and write the answer. On the first run every step executes and GraphSentinel stores the results. On the second run, if the question and settings are the same, the stored results come back and the expensive steps do not run again. If only the answer prompt changed, fetch and quote can still be reused, and the answer step runs again.</p>
@@ -325,7 +327,9 @@ else:
 <pre><code>engine.storage.get_run(engine.run_id)
 engine.storage.list_node_executions(engine.run_id)
 engine.invalidation_set()
-engine.partial</code></pre>
+engine.partial
+engine.effects.audit_log()</code></pre>
+<p>If the node raises, call <code>engine.fail_step(node_id)</code> before retrying. Adapters do this automatically.</p>
 """,
 )
 
@@ -430,6 +434,39 @@ engine.storage.get_run(engine.run_id).metadata["status"]  # OK or PARTIAL</code>
 )
 
 page(
+    "tutorials/side-effects.html",
+    "Replay-safe side effects",
+    """
+<h1>Replay-safe side effects</h1>
+<p class="lede">Wrap every external call the node makes. A committed receipt is reused on retry, partial re-execution, or a later engine that shares the same ledger scope.</p>
+<pre><code>from graphsentinel import current_effect_guard
+
+def publish(state):
+    guard = current_effect_guard()
+    receipt = guard.run_effect(
+        "s3.put",
+        lambda: s3.put(state["key"], state["body"]),
+        tokens=0,
+        cost_usd=0.0,
+    )
+    return {"uri": receipt["uri"]}</code></pre>
+<h2>What the key means</h2>
+<p>The ledger stores one receipt per <code>(replay_scope, node_id, input_hash, effect_key)</code>. <code>replay_scope</code> defaults to <code>run_id</code>. Pass the original run id as <code>replay_scope</code> and share the same <code>SideEffectLedger</code> when a later engine should reuse those receipts.</p>
+<h2>Retries</h2>
+<p>If the node raises after a write, the adapter calls <code>fail_step</code>. The reservation is released, committed receipts stay, and the retry returns those receipts instead of writing again. If <code>fn</code> itself raises, that effect is rolled back and the retry may run it.</p>
+<h2>Budget and telemetry</h2>
+<p>A cache hit does not reserve budget. Telemetry for that visit uses <code>execution_mode="REPLAYED"</code> and charges 0. The original execution record keeps the historical tokens, cost, and latency. A retry that only replays effects settles zero unless the node reports usage. Pass <code>tokens</code> and <code>cost_usd</code> on <code>run_effect</code> so the ledger can charge a live call once and audit a later replay without charging again.</p>
+<h2>Compare two runs</h2>
+<pre><code>from graphsentinel import diff_runs
+
+live = engine.run_summary()
+engine.mode = "REPLAY_EXACT"
+# invoke the graph again
+print(diff_runs(live, engine.run_summary()))</code></pre>
+""",
+)
+
+page(
     "tutorials/tuning.html",
     "Tuning every setting",
     """
@@ -469,6 +506,8 @@ engine.invalidate("explain")</code></pre>
   <li><code>tracker=</code> reuse a <code>CausalGraphTracker</code> if you manage hashes yourself.</li>
   <li><code>clock=</code> inject a clock for tests. The engine clock stamps records. The budget tracker uses its own monotonic clock unless you pass <code>BudgetTracker(policy, clock=...)</code>.</li>
   <li><code>budget=</code> pass an existing tracker instead of <code>budget_policy</code>. Do not pass both.</li>
+  <li><code>replay_scope=</code> ledger scope for side effects. Defaults to <code>run_id</code>. Reuse the original run id to share receipts across engines.</li>
+  <li><code>effects=</code> pass an existing <code>SideEffectLedger</code> so retries and later engines see the same receipts.</li>
 </ul>
 """,
 )
@@ -525,7 +564,7 @@ page(
 <pre><code>engine.mode = "PARTIAL_REEXEC"
 engine.invalidate("explain")
 app.invoke(state)</code></pre>
-<p>Clean siblings still replay. After a dirty node executes, <code>after_step</code> clears only that node's dirty bit.</p>
+<p>Clean siblings still replay. After a dirty node executes, <code>after_step</code> clears only that node's dirty bit. If that node wraps writes with <code>run_effect</code>, a committed receipt for the same input hash is reused instead of repeating the write.</p>
 <div class="mermaid">
 flowchart TD
     change["Hash change or invalidate"] --> cone["Mark node and downstream dirty"]
@@ -548,7 +587,7 @@ page(
 <h2>Roles</h2>
 <ul>
   <li>Adapters extract the slice and translate replay, execute, and prune into host return values.</li>
-  <li><code>SentinelEngine</code> hashes inputs, consults storage and the dirty set, and owns the budget guard.</li>
+  <li><code>SentinelEngine</code> hashes inputs, consults storage and the dirty set, and owns the budget and side-effect guards.</li>
   <li><code>CausalGraphTracker</code> remembers edges and the dirty cone for one run.</li>
   <li>Storage keeps artifacts by hash and execution rows by run.</li>
 </ul>
@@ -566,11 +605,11 @@ flowchart TD
     admit --> prune["Return fallback or bypass"]
 </div>
 <h2>What replay does not do</h2>
-<p>A replay does not call the node and does not reserve budget. That is why a cache hit can still succeed after the latency deadline.</p>
+<p>A replay does not call the node and does not reserve budget. That is why a cache hit can still succeed after the latency deadline. Telemetry records <code>execution_mode="REPLAYED"</code> with 0 new charges, and the original execution record keeps its historical cost and latency. If a node does run again, committed <code>run_effect</code> receipts are returned without charging telemetry a second time.</p>
 <h2>What a prune does not do</h2>
 <p>A prune skips only the current node. Later nodes are still visited. A synthesis node can still run. If synthesis completes after any prune, the run status becomes <code>PARTIAL</code>.</p>
 <h2>Where to go next</h2>
-<p>Read <a href="hashing-and-memoization.html">Hashing and memoization</a>, <a href="causal-invalidation.html">Causal invalidation</a>, and <a href="how-budgeting-works.html">How budgeting works</a>.</p>
+<p>Read <a href="hashing-and-memoization.html">Hashing and memoization</a>, <a href="causal-invalidation.html">Causal invalidation</a>, <a href="how-budgeting-works.html">How budgeting works</a>, and <a href="side-effects.html">How side effects work</a>.</p>
 """,
 )
 
@@ -679,6 +718,30 @@ flowchart TD
 )
 
 page(
+    "articles/side-effects.html",
+    "How side effects work",
+    """
+<h1>How side effects work</h1>
+<p class="lede">Memoized node outputs skip the node. Side-effect receipts skip an external call inside a node that still has to run.</p>
+<div class="mermaid">
+flowchart TD
+    run["run_effect(effect_key, fn)"] --> hit{"Committed receipt?"}
+    hit -->|yes| replay["Return receipt, audit replay, charge nothing"]
+    hit -->|no| exec["Run fn"]
+    exec --> ok{"Succeeded?"}
+    ok -->|yes| commit["Store receipt and charge telemetry once"]
+    ok -->|no| rollback["Roll back; retry may run fn again"]
+</div>
+<h2>When the node still runs</h2>
+<p>A cache hit never enters this path. A dirty <code>PARTIAL_REEXEC</code> node, a live retry after <code>fail_step</code>, or a new engine with the same <code>replay_scope</code> can call the node again. Without <code>run_effect</code>, that second call would repeat the write.</p>
+<h2>Failure rollback</h2>
+<p>A raised callable does not commit a receipt and does not add charged tokens, cost, or latency. The failed row stays as an audit record. The next <code>run_effect</code> for that key executes again.</p>
+<h2>What is not automatic</h2>
+<p>GraphSentinel does not wrap HTTP clients, databases, or tools for you. Only calls that go through <code>run_effect</code> are replay-safe.</p>
+""",
+)
+
+page(
     "articles/adapters.html",
     "How adapters work",
     """
@@ -691,16 +754,18 @@ flowchart TD
     replay -->|yes| restore["Return cached delta or rebuilt event"]
     replay -->|no| prune{"PRUNE_SKIP?"}
     prune -->|yes| placeholder["LangGraph fallback or LlamaIndex bypass"]
-    prune -->|no| bind["Bind BudgetGuard"]
+    prune -->|no| bind["Bind BudgetGuard and SideEffectGuard"]
     bind --> node["Call original node"]
-    node --> commit["after_step stores output"]
+    node --> fail{"Node raised?"}
+    fail -->|yes| failed["fail_step releases reservation"]
+    fail -->|no| commit["after_step stores output"]
 </div>
 <h2>LangGraph</h2>
 <p>The wrapper slices state by <code>reads</code>. A replay returns the stored state delta. A prune returns <code>fallback</code> or <code>{}</code>. The original node still receives state and, if it accepts it, config.</p>
 <h2>LlamaIndex</h2>
 <p>The wrapper finds workflow events, hashes the selected fields, and on replay rebuilds the annotated return event. A prune must return <code>bypass</code>. Steps must return an <code>Event</code> so the payload can be stored and restored.</p>
 <h2>Budget guard visibility</h2>
-<p>While the node runs, the adapter binds the guard in a context variable. <code>current_budget_guard()</code> returns it. After the call, the adapter resets the guard and commits the output.</p>
+<p>While the node runs, the adapter binds the budget and effect guards in context variables. <code>current_budget_guard()</code> and <code>current_effect_guard()</code> return them. After the call, the adapter resets the guards and commits the output. If the node raises, the adapter calls <code>fail_step</code>.</p>
 """,
 )
 
@@ -720,7 +785,7 @@ flowchart TD
 <h2>Runs</h2>
 <p>Creating an engine writes a run with metadata <code>mode</code> and <code>status=OK</code>. If synthesis finishes after a prune, the engine rewrites status to <code>PARTIAL</code>.</p>
 <h2>Executions</h2>
-<p>Each visit records status <code>completed</code>, <code>replayed</code>, or <code>pruned</code>, plus the input hash and upstream ids. A prune stores a bookkeeping payload <code>{"pruned": true, "node_id": ...}</code>. That payload is not the adapter fallback.</p>
+<p>Each visit records status <code>completed</code>, <code>replayed</code>, <code>pruned</code>, or <code>failed</code>, plus the input hash and upstream ids. A prune stores a bookkeeping payload <code>{"pruned": true, "node_id": ...}</code>. That payload is not the adapter fallback.</p>
 <h2>Artifacts</h2>
 <p>Only successful live executions write artifacts. Payloads go through canonical JSON so memory and PostgreSQL round-trip the same values, including integer mapping keys.</p>
 <h2>PostgreSQL transactions</h2>
@@ -758,6 +823,8 @@ page(
     <tr><td><code>clock</code></td><td>UTC now</td><td>Record timestamps</td></tr>
     <tr><td><code>budget_policy</code></td><td><code>None</code></td><td>Creates a tracker</td></tr>
     <tr><td><code>budget</code></td><td><code>None</code></td><td>Existing tracker; exclusive with policy</td></tr>
+    <tr><td><code>replay_scope</code></td><td><code>run_id</code></td><td>Side-effect ledger scope</td></tr>
+    <tr><td><code>effects</code></td><td>new ledger</td><td>Optional shared <code>SideEffectLedger</code></td></tr>
   </tbody>
 </table>
 <h2>before_step</h2>
@@ -840,18 +907,23 @@ page(
 <h2>Properties</h2>
 <ul>
   <li><code>mode</code> — get or set the execution mode</li>
-  <li><code>storage</code>, <code>tracker</code>, <code>budget</code></li>
+  <li><code>storage</code>, <code>tracker</code>, <code>budget</code>, <code>effects</code></li>
   <li><code>partial</code> — true after synthesis completes following a prune</li>
-  <li><code>run_id</code>, <code>graph_id</code></li>
+  <li><code>run_id</code>, <code>graph_id</code>, <code>replay_scope</code></li>
 </ul>
 <h2>Methods</h2>
 <ul>
   <li><code>before_step(...)</code> returns <code>StepDecision</code></li>
   <li><code>after_step(node_id, output)</code> stores the live result</li>
+  <li><code>fail_step(node_id)</code> records failure and releases the reservation</li>
   <li><code>invalidate(node_id)</code> dirties the downstream cone</li>
   <li><code>invalidation_set()</code> returns dirty node ids</li>
-  <li><code>pending_guard(node_id)</code> returns the in-flight guard</li>
+  <li><code>pending_guard(node_id)</code> returns the in-flight budget guard</li>
+  <li><code>pending_effect_guard(node_id)</code> returns the in-flight effect guard</li>
+  <li><code>telemetry()</code> returns node-visit telemetry</li>
+  <li><code>run_summary()</code> returns a <code>RunSummary</code></li>
 </ul>
+<p><code>diff_runs(baseline, candidate)</code> compares two summaries: replayed vs live vs pruned nodes, side effects skipped, and budget saved.</p>
 <h2>BudgetGuard</h2>
 <ul>
   <li><code>degrade_level</code>, <code>reserved_tokens</code>, <code>reserved_cost_usd</code></li>
@@ -859,6 +931,8 @@ page(
   <li><code>report_usage(tokens, cost_usd)</code></li>
 </ul>
 <p><code>current_budget_guard()</code> returns the guard for the node that is executing, or <code>None</code>.</p>
+<h2>SideEffectGuard</h2>
+<p><code>run_effect(effect_key, fn, tokens=0, cost_usd=0.0)</code> returns a committed receipt or runs <code>fn</code>. <code>current_effect_guard()</code> returns the guard for the node that is executing, or <code>None</code>.</p>
 """,
 )
 
@@ -874,13 +948,40 @@ page(
   <li><code>decide(...)</code> returns an action without holding budget</li>
   <li><code>reserve(node_id, ...)</code> decides and holds a grant</li>
   <li><code>record_usage(node_id, tokens, cost_usd)</code> settles a reservation</li>
+  <li><code>release(node_id)</code> drops a reservation without settling usage</li>
+  <li><code>note_replay(tokens, cost_usd)</code> records skipped historical usage without charging it</li>
   <li><code>committed_tokens()</code>, <code>committed_cost_usd()</code></li>
+  <li><code>saved_tokens()</code>, <code>saved_cost_usd()</code></li>
   <li><code>elapsed_ms()</code>, <code>deadline_exceeded()</code>, <code>degrade_level()</code></li>
 </ul>
 <h2>BudgetDecision</h2>
 <p>Fields: <code>action</code>, <code>degrade_level</code>, <code>reserved_tokens</code>, <code>reserved_cost_usd</code>, <code>reason</code>.</p>
 <h2>Estimate rules</h2>
-<p>Admission estimates require positive tokens and positive cost. Settlement allows zero. A second reservation for the same node id is rejected until settlement.</p>
+<p>Admission estimates require positive tokens and positive cost. Settlement allows zero. A second reservation for the same node id is rejected until settlement or <code>release</code>.</p>
+""",
+)
+
+page(
+    "reference/effects.html",
+    "Side-effect API",
+    """
+<h1>Side-effect API</h1>
+<h2>SideEffectLedger</h2>
+<ul>
+  <li>Keys: <code>(scope, node_id, input_hash, effect_key)</code></li>
+  <li><code>get</code>, <code>committed_receipt</code>, <code>list_records</code></li>
+  <li><code>audit_log()</code>, <code>telemetry()</code></li>
+  <li><code>charged_tokens()</code>, <code>charged_cost_usd()</code>, <code>charged_latency_ms()</code></li>
+</ul>
+<h2>SideEffectGuard</h2>
+<ul>
+  <li><code>run_effect(effect_key, fn, tokens=0, cost_usd=0.0)</code></li>
+  <li><code>replayed_keys</code>, <code>executed_keys</code>, <code>was_replayed(effect_key)</code></li>
+  <li>Visit charges: <code>charged_tokens</code>, <code>charged_cost_usd</code>, <code>charged_latency_ms</code></li>
+</ul>
+<p><code>current_effect_guard()</code> returns the guard bound by the adapter, or <code>None</code>.</p>
+<h2>Statuses</h2>
+<p><code>EffectStatus</code>: <code>pending</code>, <code>committed</code>, <code>failed</code>. <code>EffectOutcome</code>: <code>executed</code>, <code>replayed</code>, <code>rolled_back</code>.</p>
 """,
 )
 

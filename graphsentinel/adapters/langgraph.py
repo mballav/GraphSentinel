@@ -3,7 +3,9 @@
 The wrapper reads the named channels, asks the engine, and either returns the
 cached state delta or runs the node and stores that delta. On ``PRUNE_SKIP``
 it returns the fallback delta and does not call the node. While the node
-runs, ``current_budget_guard()`` exposes ``degrade_level``.
+runs, ``current_budget_guard()`` exposes ``degrade_level`` and
+``current_effect_guard()`` exposes ``run_effect``. A raised node calls
+``fail_step`` so a retry can reuse committed receipts.
 """
 
 import inspect
@@ -13,7 +15,12 @@ from typing import Any, Optional
 from langchain_core.runnables import RunnableConfig
 
 from graphsentinel.adapters.base import FrameworkAdapter
-from graphsentinel.core.engine import bind_budget_guard, reset_budget_guard
+from graphsentinel.core.engine import (
+    bind_budget_guard,
+    bind_effect_guard,
+    reset_budget_guard,
+    reset_effect_guard,
+)
 from graphsentinel.core.models import StepAction
 
 
@@ -91,11 +98,16 @@ class LangGraphAdapter(FrameworkAdapter):
                     return decision.cached_output
                 if decision.action == StepAction.PRUNE_SKIP:
                     return dict(pruned)
-                token = bind_budget_guard(self.engine.pending_guard(node_id))
+                budget_token = bind_budget_guard(self.engine.pending_guard(node_id))
+                effect_token = bind_effect_guard(self.engine.pending_effect_guard(node_id))
                 try:
                     output = await _call_node(node, state, config)
+                except Exception:
+                    self.engine.fail_step(node_id)
+                    raise
                 finally:
-                    reset_budget_guard(token)
+                    reset_effect_guard(effect_token)
+                    reset_budget_guard(budget_token)
                 self.commit(node_id, output)
                 return output
 
@@ -110,11 +122,16 @@ class LangGraphAdapter(FrameworkAdapter):
                 return decision.cached_output
             if decision.action == StepAction.PRUNE_SKIP:
                 return dict(pruned)
-            token = bind_budget_guard(self.engine.pending_guard(node_id))
+            budget_token = bind_budget_guard(self.engine.pending_guard(node_id))
+            effect_token = bind_effect_guard(self.engine.pending_effect_guard(node_id))
             try:
                 output = _call_node(node, state, config)
+            except Exception:
+                self.engine.fail_step(node_id)
+                raise
             finally:
-                reset_budget_guard(token)
+                reset_effect_guard(effect_token)
+                reset_budget_guard(budget_token)
             self.commit(node_id, output)
             return output
 

@@ -1,6 +1,7 @@
-"""Run, execution, and step records shared by the engine and storage.
+"""Run, execution, step, and telemetry records shared by the engine and storage.
 
 Budget policy and the run ledger live in ``graphsentinel.core.budget``.
+Side-effect receipts live in ``graphsentinel.core.effects``.
 Nothing here imports a graph framework.
 """
 
@@ -80,6 +81,9 @@ class NodeExecutionRecord:
     output_hash: str | None = None
     started_at: datetime | None = None
     finished_at: datetime | None = None
+    tokens: int = 0
+    cost_usd: float = 0.0
+    latency_ms: float = 0.0
 
     def __post_init__(self) -> None:
         _nonempty(self.run_id, "run_id")
@@ -107,6 +111,9 @@ class NodeExecutionRecord:
             and self.finished_at < self.started_at
         ):
             raise ValueError("finished_at must not be earlier than started_at")
+        object.__setattr__(self, "tokens", _non_negative_int(self.tokens, "tokens"))
+        object.__setattr__(self, "cost_usd", _non_negative_number(self.cost_usd, "cost_usd"))
+        object.__setattr__(self, "latency_ms", _non_negative_number(self.latency_ms, "latency_ms"))
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,3 +159,185 @@ class MemoizedArtifact:
             raise TypeError("config_version must be a string")
         if not isinstance(self.created_at, datetime):
             raise TypeError("created_at must be a datetime")
+
+
+def _non_negative_int(value: object, field_name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"{field_name} must be an integer")
+    if value < 0:
+        raise ValueError(f"{field_name} must be a non-negative integer")
+    return value
+
+
+def _non_negative_number(value: object, field_name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError(f"{field_name} must be a number")
+    number = float(value)
+    if number < 0 or number != number or number in (float("inf"), float("-inf")):
+        raise ValueError(f"{field_name} must be a non-negative finite number")
+    return number
+
+
+_EXECUTION_MODES = frozenset({"LIVE", "REPLAYED", "PRUNED", "FAILED"})
+
+
+@dataclass(frozen=True, slots=True)
+class TelemetryRecord:
+    """Token, cost, and latency for one node visit or side effect.
+
+    ``tokens``, ``cost_usd``, and ``latency_ms`` are the amounts charged on
+    this visit. A ``REPLAYED`` row charges zero and keeps the original
+    execution's cost and latency in the ``historical_*`` fields.
+    """
+
+    scope: str
+    node_id: str
+    input_hash: str
+    tokens: int
+    cost_usd: float
+    latency_ms: float
+    replayed: bool
+    recorded_at: datetime
+    effect_key: str | None = None
+    execution_mode: str = "LIVE"
+    run_id: str | None = None
+    historical_tokens: int = 0
+    historical_cost_usd: float = 0.0
+    historical_latency_ms: float = 0.0
+
+    def __post_init__(self) -> None:
+        _nonempty(self.scope, "scope")
+        _nonempty(self.node_id, "node_id")
+        _nonempty(self.input_hash, "input_hash")
+        object.__setattr__(self, "tokens", _non_negative_int(self.tokens, "tokens"))
+        object.__setattr__(self, "cost_usd", _non_negative_number(self.cost_usd, "cost_usd"))
+        object.__setattr__(self, "latency_ms", _non_negative_number(self.latency_ms, "latency_ms"))
+        if not isinstance(self.replayed, bool):
+            raise TypeError("replayed must be a bool")
+        if not isinstance(self.recorded_at, datetime):
+            raise TypeError("recorded_at must be a datetime")
+        if self.effect_key is not None:
+            _nonempty(self.effect_key, "effect_key")
+        if self.execution_mode not in _EXECUTION_MODES:
+            raise ValueError("execution_mode must be LIVE, REPLAYED, PRUNED, or FAILED")
+        if self.run_id is not None:
+            _nonempty(self.run_id, "run_id")
+        object.__setattr__(
+            self,
+            "historical_tokens",
+            _non_negative_int(self.historical_tokens, "historical_tokens"),
+        )
+        object.__setattr__(
+            self,
+            "historical_cost_usd",
+            _non_negative_number(self.historical_cost_usd, "historical_cost_usd"),
+        )
+        object.__setattr__(
+            self,
+            "historical_latency_ms",
+            _non_negative_number(self.historical_latency_ms, "historical_latency_ms"),
+        )
+        if self.execution_mode == "REPLAYED" or self.replayed:
+            object.__setattr__(self, "replayed", True)
+            if self.execution_mode == "LIVE":
+                object.__setattr__(self, "execution_mode", "REPLAYED")
+
+
+@dataclass(frozen=True, slots=True)
+class RunSummary:
+    """Latest per-node outcomes and budget accounting for one engine run."""
+
+    run_id: str
+    live_nodes: tuple[str, ...]
+    replayed_nodes: tuple[str, ...]
+    pruned_nodes: tuple[str, ...]
+    failed_nodes: tuple[str, ...]
+    side_effects_executed: int
+    side_effects_skipped: int
+    tokens_charged: int
+    cost_usd_charged: float
+    latency_ms: float
+    tokens_saved: int
+    cost_usd_saved: float
+    latency_ms_saved: float
+
+    def __post_init__(self) -> None:
+        _nonempty(self.run_id, "run_id")
+        object.__setattr__(self, "live_nodes", tuple(self.live_nodes))
+        object.__setattr__(self, "replayed_nodes", tuple(self.replayed_nodes))
+        object.__setattr__(self, "pruned_nodes", tuple(self.pruned_nodes))
+        object.__setattr__(self, "failed_nodes", tuple(self.failed_nodes))
+        object.__setattr__(
+            self,
+            "side_effects_executed",
+            _non_negative_int(self.side_effects_executed, "side_effects_executed"),
+        )
+        object.__setattr__(
+            self,
+            "side_effects_skipped",
+            _non_negative_int(self.side_effects_skipped, "side_effects_skipped"),
+        )
+        object.__setattr__(self, "tokens_charged", _non_negative_int(self.tokens_charged, "tokens_charged"))
+        object.__setattr__(
+            self,
+            "cost_usd_charged",
+            _non_negative_number(self.cost_usd_charged, "cost_usd_charged"),
+        )
+        object.__setattr__(self, "latency_ms", _non_negative_number(self.latency_ms, "latency_ms"))
+        object.__setattr__(self, "tokens_saved", _non_negative_int(self.tokens_saved, "tokens_saved"))
+        object.__setattr__(
+            self,
+            "cost_usd_saved",
+            _non_negative_number(self.cost_usd_saved, "cost_usd_saved"),
+        )
+        object.__setattr__(
+            self,
+            "latency_ms_saved",
+            _non_negative_number(self.latency_ms_saved, "latency_ms_saved"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class RunDiff:
+    """Comparison of a baseline run against a later replay or re-execution."""
+
+    baseline_run_id: str
+    candidate_run_id: str
+    live_nodes: tuple[str, ...]
+    replayed_nodes: tuple[str, ...]
+    pruned_nodes: tuple[str, ...]
+    side_effects_skipped: int
+    tokens_saved: int
+    cost_usd_saved: float
+    latency_ms_saved: float
+    tokens_charged_delta: int
+    cost_usd_charged_delta: float
+
+    def __post_init__(self) -> None:
+        _nonempty(self.baseline_run_id, "baseline_run_id")
+        _nonempty(self.candidate_run_id, "candidate_run_id")
+        object.__setattr__(self, "live_nodes", tuple(self.live_nodes))
+        object.__setattr__(self, "replayed_nodes", tuple(self.replayed_nodes))
+        object.__setattr__(self, "pruned_nodes", tuple(self.pruned_nodes))
+        object.__setattr__(
+            self,
+            "side_effects_skipped",
+            _non_negative_int(self.side_effects_skipped, "side_effects_skipped"),
+        )
+        object.__setattr__(self, "tokens_saved", _non_negative_int(self.tokens_saved, "tokens_saved"))
+        object.__setattr__(
+            self,
+            "cost_usd_saved",
+            _non_negative_number(self.cost_usd_saved, "cost_usd_saved"),
+        )
+        object.__setattr__(
+            self,
+            "latency_ms_saved",
+            _non_negative_number(self.latency_ms_saved, "latency_ms_saved"),
+        )
+        if isinstance(self.tokens_charged_delta, bool) or not isinstance(self.tokens_charged_delta, int):
+            raise TypeError("tokens_charged_delta must be an integer")
+        if isinstance(self.cost_usd_charged_delta, bool) or not isinstance(
+            self.cost_usd_charged_delta, (int, float)
+        ):
+            raise TypeError("cost_usd_charged_delta must be a number")

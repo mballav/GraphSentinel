@@ -32,6 +32,7 @@
   <li>A cache keyed by the step's real inputs, so an unchanged step can be replayed.</li>
   <li>A change tracker: when one step's inputs change, the steps that depend on it are marked dirty and recomputed.</li>
   <li>An optional budget guard for one run. It can let a step run normally, ask the step to do less work, or skip an optional step.</li>
+  <li>A side-effect guard. External calls wrapped with <code>run_effect</code> reuse a committed receipt on retry or re-execution.</li>
   <li>A small adapter layer for LangGraph and LlamaIndex, plus a core engine you can call yourself.</li>
   <li>A storage layer that can keep results in memory or in PostgreSQL.</li>
 </ul>
@@ -43,7 +44,7 @@
   <li>It is not a full monitoring or billing product. It keeps a run ledger for admission decisions, not a company-wide cost report.</li>
   <li>It does not shrink a step by itself. When the budget is tight, the step must read the budget guard and choose smaller settings, such as a lower <code>top_k</code>.</li>
   <li>It does not cancel the rest of the graph when one step is skipped. Later steps are still visited and decided one by one.</li>
-  <li>It is not yet a replay-safe side-effect system. Treat stored outputs as values the step returned, not as a log of external writes.</li>
+  <li>It does not intercept external calls by itself. A step must wrap API calls, writes, and tools with <code>run_effect</code> or those calls can still repeat.</li>
 </ul>
 <h2>A small picture</h2>
 <p>Imagine a support graph with three steps: fetch documents, collect a quote, and write the answer. On the first run every step executes and GraphSentinel stores the results. On the second run, if the question and settings are the same, the stored results come back and the expensive steps do not run again. If only the answer prompt changed, fetch and quote can still be reused, and the answer step runs again.</p>

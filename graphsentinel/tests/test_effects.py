@@ -303,6 +303,122 @@ def test_fail_step_requires_an_execute_decision() -> None:
         engine.fail_step("fetch")
 
 
+def test_storage_backed_ledger_survives_a_new_engine_on_the_same_backend() -> None:
+    storage = InMemoryStorage()
+    calls = {"n": 0}
+
+    def write() -> dict[str, str]:
+        calls["n"] += 1
+        return {"uri": "s3://bucket/policy"}
+
+    first = SentinelEngine(storage, run_id="run-1", graph_id="support")
+    first.before_step("publish", {"doc": "policy"})
+    guard = first.pending_effect_guard("publish")
+    assert guard is not None
+    receipt = guard.run_effect("s3.put", write, tokens=4, cost_usd=0.02)
+    first.fail_step("publish")
+    assert calls["n"] == 1
+    stored = storage.get_side_effect(first.replay_scope, "publish", guard.input_hash, "s3.put")
+    assert stored is not None
+    assert stored.receipt == {"uri": "s3://bucket/policy"}
+
+    second = SentinelEngine(
+        storage,
+        run_id="run-2",
+        graph_id="support",
+        replay_scope="run-1",
+    )
+    second.before_step("publish", {"doc": "policy"})
+    retry = second.pending_effect_guard("publish")
+    assert retry is not None
+    reused = retry.run_effect("s3.put", write, tokens=4, cost_usd=0.02)
+    second.after_step("publish", reused)
+    assert reused == {"uri": "s3://bucket/policy"}
+    assert calls["n"] == 1
+    assert second.effects.charged_tokens() == 4
+    outcomes = [entry.outcome for entry in second.effects.audit_log()]
+    assert EffectOutcome.EXECUTED in outcomes
+    assert EffectOutcome.REPLAYED in outcomes
+
+
+def test_report_usage_stores_actuals_and_keeps_estimates() -> None:
+    ledger, guard = _guard()
+
+    def complete() -> dict[str, int]:
+        return {"ok": 1}
+
+    guard.run_effect("llm.complete", complete, tokens=20, cost_usd=0.04)
+    record = ledger.get("run-1", "write", "hash-a", "llm.complete")
+    assert record is not None
+    assert record.estimated_tokens == 20
+    assert record.estimated_cost_usd == 0.04
+    assert record.actual_tokens is None
+    assert record.tokens == 20
+    assert record.latency_ms >= 0.0
+
+    guard.report_usage("llm.complete", tokens=13, cost_usd=0.025)
+    updated = ledger.get("run-1", "write", "hash-a", "llm.complete")
+    assert updated is not None
+    assert updated.estimated_tokens == 20
+    assert updated.actual_tokens == 13
+    assert updated.actual_cost_usd == 0.025
+    assert updated.tokens == 13
+    assert updated.cost_usd == 0.025
+    assert ledger.charged_tokens() == 13
+    assert ledger.charged_cost_usd() == 0.025
+    assert guard.charged_tokens == 13
+
+    replay = SideEffectGuard(
+        ledger,
+        scope="run-1",
+        node_id="write",
+        input_hash="hash-a",
+        mode="REPLAY_EXACT",
+    )
+    replay.run_effect("llm.complete", complete, tokens=20, cost_usd=0.04)
+    with pytest.raises(RuntimeError, match="replayed"):
+        replay.report_usage("llm.complete", tokens=13, cost_usd=0.025)
+    assert ledger.charged_tokens() == 13
+
+
+def test_engine_settles_from_effect_actuals_when_node_does_not_report() -> None:
+    engine = SentinelEngine(
+        InMemoryStorage(),
+        run_id="run-actual",
+        graph_id="support",
+        budget_policy=BudgetPolicy(
+            max_tokens=100,
+            max_cost_usd=1.0,
+            max_latency_ms=10_000,
+        ),
+    )
+    engine.before_step(
+        "fetch",
+        {"q": "battery"},
+        estimated_tokens=20,
+        estimated_cost_usd=0.2,
+    )
+    effect = engine.pending_effect_guard("fetch")
+    assert effect is not None
+    effect.run_effect("search", lambda: {"docs": ["a"]}, tokens=20, cost_usd=0.2)
+    effect.report_usage("search", tokens=11, cost_usd=0.11)
+    live = engine.after_step("fetch", {"docs": ["a"]})
+    assert live.tokens == 11
+    assert live.cost_usd == 0.11
+    assert engine.budget is not None
+    assert engine.budget.committed_tokens() == 11
+    stored = engine.storage.get_side_effect(
+        engine.replay_scope,
+        "fetch",
+        live.input_hash,
+        "search",
+    )
+    assert stored is not None
+    assert stored.estimated_tokens == 20
+    assert stored.actual_tokens == 11
+    assert stored.tokens == 11
+
+
 def test_new_effect_still_executes_during_partial_reexec() -> None:
     ledger = SideEffectLedger()
     engine = SentinelEngine(

@@ -2,9 +2,11 @@
 
 Artifacts are global and keyed only by ``input_hash``, so an unchanged slice
 can be replayed in a later run. Node execution rows are scoped to a run and
-remember the hash and upstream ids used for that visit. Both backends
-normalize JSON payloads through the canonical encoder, so a value read back
-from memory matches the value read back from PostgreSQL.
+remember the hash and upstream ids used for that visit. Side-effect receipts
+are keyed by ``(scope, node_id, input_hash, effect_key)`` so a retry or a
+later process can reuse a committed external call. Both backends normalize
+JSON payloads through the canonical encoder, so a value read back from
+memory matches the value read back from PostgreSQL.
 
 ``PostgresStorage`` commits the dedicated connection after each call. Install
 the driver with ``pip install 'graphsentinel[postgres]'``.
@@ -12,6 +14,7 @@ the driver with ``pip install 'graphsentinel[postgres]'``.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import threading
 from collections.abc import Sequence
@@ -19,8 +22,20 @@ from contextlib import contextmanager
 from datetime import datetime
 from typing import Any, Iterator, Protocol, runtime_checkable
 
+from graphsentinel.core.effects import (
+    EffectOutcome,
+    EffectStatus,
+    SideEffectAuditEntry,
+    SideEffectRecord,
+)
 from graphsentinel.core.hashing import canonical_json, from_jsonable, to_jsonable
-from graphsentinel.core.models import MemoizedArtifact, NodeExecutionRecord, NodeStatus, RunRecord
+from graphsentinel.core.models import (
+    MemoizedArtifact,
+    NodeExecutionRecord,
+    NodeStatus,
+    RunRecord,
+    TelemetryRecord,
+)
 
 
 class StorageError(Exception):
@@ -62,6 +77,51 @@ class StorageBackend(Protocol):
 
     def delete_artifact(self, input_hash: str) -> None:
         """Drop a memoized artifact. Missing keys are a no-op."""
+
+    def get_side_effect(
+        self,
+        scope: str,
+        node_id: str,
+        input_hash: str,
+        effect_key: str,
+    ) -> SideEffectRecord | None:
+        """Return one side-effect row, or ``None``."""
+
+    def save_side_effect(self, record: SideEffectRecord) -> None:
+        """Insert or replace a side-effect row."""
+
+    def try_begin_side_effect(self, record: SideEffectRecord) -> bool:
+        """Claim a key as ``pending``. Return ``True`` when this caller owns it."""
+
+    def release_side_effect_claim(
+        self,
+        scope: str,
+        node_id: str,
+        input_hash: str,
+        effect_key: str,
+    ) -> None:
+        """Release any process claim held for this key."""
+
+    def list_side_effects(
+        self,
+        *,
+        scope: str | None = None,
+        node_id: str | None = None,
+        input_hash: str | None = None,
+    ) -> list[SideEffectRecord]:
+        """Return stored side-effect rows, optionally filtered."""
+
+    def append_side_effect_audit(self, entry: SideEffectAuditEntry) -> None:
+        """Append one audit row."""
+
+    def list_side_effect_audit(self) -> list[SideEffectAuditEntry]:
+        """Return audit rows in insertion order."""
+
+    def append_side_effect_telemetry(self, record: TelemetryRecord) -> None:
+        """Append one effect telemetry row."""
+
+    def list_side_effect_telemetry(self) -> list[TelemetryRecord]:
+        """Return effect telemetry rows in insertion order."""
 
 
 def _load_json(value: Any) -> Any:
@@ -154,6 +214,90 @@ def _restore_artifact(artifact: MemoizedArtifact) -> MemoizedArtifact:
     )
 
 
+def _clone_effect(record: SideEffectRecord) -> SideEffectRecord:
+    receipt = record.receipt
+    if record.status is EffectStatus.COMMITTED and receipt is not None:
+        receipt = from_jsonable(to_jsonable(receipt))
+    return SideEffectRecord(
+        scope=record.scope,
+        node_id=record.node_id,
+        input_hash=record.input_hash,
+        effect_key=record.effect_key,
+        status=record.status,
+        receipt=receipt,
+        tokens=record.tokens,
+        cost_usd=record.cost_usd,
+        latency_ms=record.latency_ms,
+        started_at=record.started_at,
+        finished_at=record.finished_at,
+        error=record.error,
+        estimated_tokens=record.estimated_tokens,
+        estimated_cost_usd=record.estimated_cost_usd,
+        actual_tokens=record.actual_tokens,
+        actual_cost_usd=record.actual_cost_usd,
+    )
+
+
+def _clone_audit(entry: SideEffectAuditEntry) -> SideEffectAuditEntry:
+    return SideEffectAuditEntry(
+        scope=entry.scope,
+        node_id=entry.node_id,
+        input_hash=entry.input_hash,
+        effect_key=entry.effect_key,
+        outcome=entry.outcome,
+        recorded_at=entry.recorded_at,
+        tokens=entry.tokens,
+        cost_usd=entry.cost_usd,
+        latency_ms=entry.latency_ms,
+        error=entry.error,
+    )
+
+
+def _clone_effect_telemetry(record: TelemetryRecord) -> TelemetryRecord:
+    return TelemetryRecord(
+        scope=record.scope,
+        node_id=record.node_id,
+        input_hash=record.input_hash,
+        tokens=record.tokens,
+        cost_usd=record.cost_usd,
+        latency_ms=record.latency_ms,
+        replayed=record.replayed,
+        recorded_at=record.recorded_at,
+        effect_key=record.effect_key,
+        execution_mode=record.execution_mode,
+        run_id=record.run_id,
+        historical_tokens=record.historical_tokens,
+        historical_cost_usd=record.historical_cost_usd,
+        historical_latency_ms=record.historical_latency_ms,
+    )
+
+
+def _advisory_keys(scope: str, node_id: str, input_hash: str, effect_key: str) -> tuple[int, int]:
+    digest = hashlib.sha256(
+        "\0".join((scope, node_id, input_hash, effect_key)).encode("utf-8")
+    ).digest()
+    return (
+        int.from_bytes(digest[:4], "big", signed=True),
+        int.from_bytes(digest[4:8], "big", signed=True),
+    )
+
+
+def _effect_matches(
+    record: SideEffectRecord,
+    *,
+    scope: str | None,
+    node_id: str | None,
+    input_hash: str | None,
+) -> bool:
+    if scope is not None and record.scope != scope:
+        return False
+    if node_id is not None and record.node_id != node_id:
+        return False
+    if input_hash is not None and record.input_hash != input_hash:
+        return False
+    return True
+
+
 class InMemoryStorage:
     """Process-local backend. Reads return copies with mapping keys restored."""
 
@@ -162,6 +306,9 @@ class InMemoryStorage:
         self._runs: dict[str, RunRecord] = {}
         self._executions: dict[tuple[str, str], NodeExecutionRecord] = {}
         self._artifacts: dict[str, MemoizedArtifact] = {}
+        self._effects: dict[tuple[str, str, str, str], SideEffectRecord] = {}
+        self._effect_audit: list[SideEffectAuditEntry] = []
+        self._effect_telemetry: list[TelemetryRecord] = []
 
     def save_run(self, record: RunRecord) -> None:
         stored = _persist_run(record)
@@ -217,6 +364,80 @@ class InMemoryStorage:
     def delete_artifact(self, input_hash: str) -> None:
         with self._lock:
             self._artifacts.pop(input_hash, None)
+
+    def get_side_effect(
+        self,
+        scope: str,
+        node_id: str,
+        input_hash: str,
+        effect_key: str,
+    ) -> SideEffectRecord | None:
+        with self._lock:
+            record = self._effects.get((scope, node_id, input_hash, effect_key))
+            if record is None:
+                return None
+            return _clone_effect(record)
+
+    def save_side_effect(self, record: SideEffectRecord) -> None:
+        stored = _clone_effect(record)
+        with self._lock:
+            self._effects[stored.key] = stored
+
+    def try_begin_side_effect(self, record: SideEffectRecord) -> bool:
+        stored = _clone_effect(record)
+        if stored.status is not EffectStatus.PENDING:
+            raise ValueError("try_begin_side_effect requires a pending record")
+        with self._lock:
+            current = self._effects.get(stored.key)
+            if current is not None and current.status in (
+                EffectStatus.PENDING,
+                EffectStatus.COMMITTED,
+            ):
+                return False
+            self._effects[stored.key] = stored
+            return True
+
+    def release_side_effect_claim(
+        self,
+        scope: str,
+        node_id: str,
+        input_hash: str,
+        effect_key: str,
+    ) -> None:
+        return None
+
+    def list_side_effects(
+        self,
+        *,
+        scope: str | None = None,
+        node_id: str | None = None,
+        input_hash: str | None = None,
+    ) -> list[SideEffectRecord]:
+        with self._lock:
+            rows = [
+                _clone_effect(record)
+                for record in self._effects.values()
+                if _effect_matches(record, scope=scope, node_id=node_id, input_hash=input_hash)
+            ]
+        return sorted(rows, key=lambda record: record.key)
+
+    def append_side_effect_audit(self, entry: SideEffectAuditEntry) -> None:
+        stored = _clone_audit(entry)
+        with self._lock:
+            self._effect_audit.append(stored)
+
+    def list_side_effect_audit(self) -> list[SideEffectAuditEntry]:
+        with self._lock:
+            return [_clone_audit(entry) for entry in self._effect_audit]
+
+    def append_side_effect_telemetry(self, record: TelemetryRecord) -> None:
+        stored = _clone_effect_telemetry(record)
+        with self._lock:
+            self._effect_telemetry.append(stored)
+
+    def list_side_effect_telemetry(self) -> list[TelemetryRecord]:
+        with self._lock:
+            return [_clone_effect_telemetry(record) for record in self._effect_telemetry]
 
 
 class _Cursor(Protocol):
@@ -369,6 +590,141 @@ _DELETE_ARTIFACT = """
 DELETE FROM graphsentinel_artifacts WHERE input_hash = %s
 """
 
+_CREATE_SIDE_EFFECTS = """
+CREATE TABLE IF NOT EXISTS graphsentinel_side_effects (
+    scope TEXT NOT NULL,
+    node_id TEXT NOT NULL,
+    input_hash TEXT NOT NULL,
+    effect_key TEXT NOT NULL,
+    status TEXT NOT NULL,
+    receipt JSONB,
+    tokens INTEGER NOT NULL DEFAULT 0,
+    cost_usd DOUBLE PRECISION NOT NULL DEFAULT 0,
+    latency_ms DOUBLE PRECISION NOT NULL DEFAULT 0,
+    started_at TIMESTAMPTZ,
+    finished_at TIMESTAMPTZ,
+    error TEXT,
+    estimated_tokens INTEGER NOT NULL DEFAULT 0,
+    estimated_cost_usd DOUBLE PRECISION NOT NULL DEFAULT 0,
+    actual_tokens INTEGER,
+    actual_cost_usd DOUBLE PRECISION,
+    PRIMARY KEY (scope, node_id, input_hash, effect_key)
+)
+"""
+
+_ALTER_SIDE_EFFECT_USAGE = (
+    "ALTER TABLE graphsentinel_side_effects ADD COLUMN IF NOT EXISTS estimated_tokens INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE graphsentinel_side_effects ADD COLUMN IF NOT EXISTS estimated_cost_usd DOUBLE PRECISION NOT NULL DEFAULT 0",
+    "ALTER TABLE graphsentinel_side_effects ADD COLUMN IF NOT EXISTS actual_tokens INTEGER",
+    "ALTER TABLE graphsentinel_side_effects ADD COLUMN IF NOT EXISTS actual_cost_usd DOUBLE PRECISION",
+)
+
+_CREATE_SIDE_EFFECT_AUDIT = """
+CREATE TABLE IF NOT EXISTS graphsentinel_side_effect_audit (
+    id BIGSERIAL PRIMARY KEY,
+    scope TEXT NOT NULL,
+    node_id TEXT NOT NULL,
+    input_hash TEXT NOT NULL,
+    effect_key TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    recorded_at TIMESTAMPTZ NOT NULL,
+    tokens INTEGER NOT NULL DEFAULT 0,
+    cost_usd DOUBLE PRECISION NOT NULL DEFAULT 0,
+    latency_ms DOUBLE PRECISION NOT NULL DEFAULT 0,
+    error TEXT
+)
+"""
+
+_CREATE_SIDE_EFFECT_TELEMETRY = """
+CREATE TABLE IF NOT EXISTS graphsentinel_side_effect_telemetry (
+    id BIGSERIAL PRIMARY KEY,
+    scope TEXT NOT NULL,
+    node_id TEXT NOT NULL,
+    input_hash TEXT NOT NULL,
+    effect_key TEXT,
+    tokens INTEGER NOT NULL DEFAULT 0,
+    cost_usd DOUBLE PRECISION NOT NULL DEFAULT 0,
+    latency_ms DOUBLE PRECISION NOT NULL DEFAULT 0,
+    replayed BOOLEAN NOT NULL,
+    recorded_at TIMESTAMPTZ NOT NULL,
+    execution_mode TEXT NOT NULL,
+    run_id TEXT,
+    historical_tokens INTEGER NOT NULL DEFAULT 0,
+    historical_cost_usd DOUBLE PRECISION NOT NULL DEFAULT 0,
+    historical_latency_ms DOUBLE PRECISION NOT NULL DEFAULT 0
+)
+"""
+
+_UPSERT_SIDE_EFFECT = """
+INSERT INTO graphsentinel_side_effects (
+    scope, node_id, input_hash, effect_key, status, receipt, tokens, cost_usd,
+    latency_ms, started_at, finished_at, error, estimated_tokens, estimated_cost_usd,
+    actual_tokens, actual_cost_usd
+) VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+ON CONFLICT (scope, node_id, input_hash, effect_key) DO UPDATE SET
+    status = EXCLUDED.status,
+    receipt = EXCLUDED.receipt,
+    tokens = EXCLUDED.tokens,
+    cost_usd = EXCLUDED.cost_usd,
+    latency_ms = EXCLUDED.latency_ms,
+    started_at = EXCLUDED.started_at,
+    finished_at = EXCLUDED.finished_at,
+    error = EXCLUDED.error,
+    estimated_tokens = EXCLUDED.estimated_tokens,
+    estimated_cost_usd = EXCLUDED.estimated_cost_usd,
+    actual_tokens = EXCLUDED.actual_tokens,
+    actual_cost_usd = EXCLUDED.actual_cost_usd
+"""
+
+_SELECT_SIDE_EFFECT = """
+SELECT scope, node_id, input_hash, effect_key, status, receipt, tokens, cost_usd,
+    latency_ms, started_at, finished_at, error, estimated_tokens, estimated_cost_usd,
+    actual_tokens, actual_cost_usd
+FROM graphsentinel_side_effects
+WHERE scope = %s AND node_id = %s AND input_hash = %s AND effect_key = %s
+"""
+
+_SELECT_SIDE_EFFECTS = """
+SELECT scope, node_id, input_hash, effect_key, status, receipt, tokens, cost_usd,
+    latency_ms, started_at, finished_at, error, estimated_tokens, estimated_cost_usd,
+    actual_tokens, actual_cost_usd
+FROM graphsentinel_side_effects
+ORDER BY scope, node_id, input_hash, effect_key
+"""
+
+_INSERT_SIDE_EFFECT_AUDIT = """
+INSERT INTO graphsentinel_side_effect_audit (
+    scope, node_id, input_hash, effect_key, outcome, recorded_at, tokens, cost_usd,
+    latency_ms, error
+) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+"""
+
+_SELECT_SIDE_EFFECT_AUDIT = """
+SELECT scope, node_id, input_hash, effect_key, outcome, recorded_at, tokens, cost_usd,
+    latency_ms, error
+FROM graphsentinel_side_effect_audit
+ORDER BY id
+"""
+
+_INSERT_SIDE_EFFECT_TELEMETRY = """
+INSERT INTO graphsentinel_side_effect_telemetry (
+    scope, node_id, input_hash, effect_key, tokens, cost_usd, latency_ms, replayed,
+    recorded_at, execution_mode, run_id, historical_tokens, historical_cost_usd,
+    historical_latency_ms
+) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+"""
+
+_SELECT_SIDE_EFFECT_TELEMETRY = """
+SELECT scope, node_id, input_hash, effect_key, tokens, cost_usd, latency_ms, replayed,
+    recorded_at, execution_mode, run_id, historical_tokens, historical_cost_usd,
+    historical_latency_ms
+FROM graphsentinel_side_effect_telemetry
+ORDER BY id
+"""
+
+_TRY_ADVISORY_LOCK = "SELECT pg_try_advisory_lock(%s, %s)"
+_ADVISORY_UNLOCK = "SELECT pg_advisory_unlock(%s, %s)"
+
 
 def _is_foreign_key_violation(exc: Exception) -> bool:
     sqlstate = getattr(exc, "sqlstate", None) or getattr(exc, "pgcode", None)
@@ -387,6 +743,8 @@ class PostgresStorage:
 
     def __init__(self, connection: _Connection) -> None:
         self._conn = connection
+        self._claim_lock = threading.Lock()
+        self._held_effect_locks: dict[tuple[str, str, str, str], tuple[int, int]] = {}
 
     @classmethod
     def connect(cls, dsn: str) -> PostgresStorage:
@@ -440,6 +798,11 @@ class PostgresStorage:
                 cursor.execute(statement)
             cursor.execute(_CREATE_EXECUTION_INDEX)
             cursor.execute(_CREATE_ARTIFACTS)
+            cursor.execute(_CREATE_SIDE_EFFECTS)
+            for statement in _ALTER_SIDE_EFFECT_USAGE:
+                cursor.execute(statement)
+            cursor.execute(_CREATE_SIDE_EFFECT_AUDIT)
+            cursor.execute(_CREATE_SIDE_EFFECT_TELEMETRY)
 
     def save_run(self, record: RunRecord) -> None:
         with self._transaction() as cursor:
@@ -536,6 +899,179 @@ class PostgresStorage:
         with self._transaction() as cursor:
             cursor.execute(_DELETE_ARTIFACT, (input_hash,))
 
+    def get_side_effect(
+        self,
+        scope: str,
+        node_id: str,
+        input_hash: str,
+        effect_key: str,
+    ) -> SideEffectRecord | None:
+        with self._transaction() as cursor:
+            cursor.execute(_SELECT_SIDE_EFFECT, (scope, node_id, input_hash, effect_key))
+            row = cursor.fetchone()
+        if row is None:
+            return None
+        return _effect_from_row(row)
+
+    def save_side_effect(self, record: SideEffectRecord) -> None:
+        stored = _clone_effect(record)
+        receipt = None if stored.receipt is None else _dump_payload(stored.receipt)
+        with self._transaction() as cursor:
+            cursor.execute(
+                _UPSERT_SIDE_EFFECT,
+                (
+                    stored.scope,
+                    stored.node_id,
+                    stored.input_hash,
+                    stored.effect_key,
+                    stored.status.value,
+                    receipt,
+                    stored.tokens,
+                    stored.cost_usd,
+                    stored.latency_ms,
+                    stored.started_at,
+                    stored.finished_at,
+                    stored.error,
+                    stored.estimated_tokens,
+                    stored.estimated_cost_usd,
+                    stored.actual_tokens,
+                    stored.actual_cost_usd,
+                ),
+            )
+
+    def try_begin_side_effect(self, record: SideEffectRecord) -> bool:
+        stored = _clone_effect(record)
+        if stored.status is not EffectStatus.PENDING:
+            raise ValueError("try_begin_side_effect requires a pending record")
+        lock_ids = _advisory_keys(stored.scope, stored.node_id, stored.input_hash, stored.effect_key)
+        with self._claim_lock:
+            if stored.key in self._held_effect_locks:
+                return False
+            with self._transaction() as cursor:
+                cursor.execute(_TRY_ADVISORY_LOCK, lock_ids)
+                locked = cursor.fetchone()
+                if not locked or not locked[0]:
+                    return False
+                cursor.execute(
+                    _SELECT_SIDE_EFFECT,
+                    (stored.scope, stored.node_id, stored.input_hash, stored.effect_key),
+                )
+                row = cursor.fetchone()
+                current = None if row is None else _effect_from_row(row)
+                if current is not None and current.status is EffectStatus.COMMITTED:
+                    cursor.execute(_ADVISORY_UNLOCK, lock_ids)
+                    return False
+                receipt = None if stored.receipt is None else _dump_payload(stored.receipt)
+                cursor.execute(
+                    _UPSERT_SIDE_EFFECT,
+                    (
+                        stored.scope,
+                        stored.node_id,
+                        stored.input_hash,
+                        stored.effect_key,
+                        stored.status.value,
+                        receipt,
+                        stored.tokens,
+                        stored.cost_usd,
+                        stored.latency_ms,
+                        stored.started_at,
+                        stored.finished_at,
+                        stored.error,
+                        stored.estimated_tokens,
+                        stored.estimated_cost_usd,
+                        stored.actual_tokens,
+                        stored.actual_cost_usd,
+                    ),
+                )
+            self._held_effect_locks[stored.key] = lock_ids
+            return True
+
+    def release_side_effect_claim(
+        self,
+        scope: str,
+        node_id: str,
+        input_hash: str,
+        effect_key: str,
+    ) -> None:
+        key = (scope, node_id, input_hash, effect_key)
+        with self._claim_lock:
+            lock_ids = self._held_effect_locks.pop(key, None)
+            if lock_ids is None:
+                return
+            with self._transaction() as cursor:
+                cursor.execute(_ADVISORY_UNLOCK, lock_ids)
+
+    def list_side_effects(
+        self,
+        *,
+        scope: str | None = None,
+        node_id: str | None = None,
+        input_hash: str | None = None,
+    ) -> list[SideEffectRecord]:
+        with self._transaction() as cursor:
+            cursor.execute(_SELECT_SIDE_EFFECTS)
+            rows = cursor.fetchall()
+        records = [_effect_from_row(row) for row in rows]
+        return [
+            record
+            for record in records
+            if _effect_matches(record, scope=scope, node_id=node_id, input_hash=input_hash)
+        ]
+
+    def append_side_effect_audit(self, entry: SideEffectAuditEntry) -> None:
+        stored = _clone_audit(entry)
+        with self._transaction() as cursor:
+            cursor.execute(
+                _INSERT_SIDE_EFFECT_AUDIT,
+                (
+                    stored.scope,
+                    stored.node_id,
+                    stored.input_hash,
+                    stored.effect_key,
+                    stored.outcome.value,
+                    stored.recorded_at,
+                    stored.tokens,
+                    stored.cost_usd,
+                    stored.latency_ms,
+                    stored.error,
+                ),
+            )
+
+    def list_side_effect_audit(self) -> list[SideEffectAuditEntry]:
+        with self._transaction() as cursor:
+            cursor.execute(_SELECT_SIDE_EFFECT_AUDIT)
+            rows = cursor.fetchall()
+        return [_audit_from_row(row) for row in rows]
+
+    def append_side_effect_telemetry(self, record: TelemetryRecord) -> None:
+        stored = _clone_effect_telemetry(record)
+        with self._transaction() as cursor:
+            cursor.execute(
+                _INSERT_SIDE_EFFECT_TELEMETRY,
+                (
+                    stored.scope,
+                    stored.node_id,
+                    stored.input_hash,
+                    stored.effect_key,
+                    stored.tokens,
+                    stored.cost_usd,
+                    stored.latency_ms,
+                    stored.replayed,
+                    stored.recorded_at,
+                    stored.execution_mode,
+                    stored.run_id,
+                    stored.historical_tokens,
+                    stored.historical_cost_usd,
+                    stored.historical_latency_ms,
+                ),
+            )
+
+    def list_side_effect_telemetry(self) -> list[TelemetryRecord]:
+        with self._transaction() as cursor:
+            cursor.execute(_SELECT_SIDE_EFFECT_TELEMETRY)
+            rows = cursor.fetchall()
+        return [_effect_telemetry_from_row(row) for row in rows]
+
 
 def _run_from_row(row: Sequence[Any]) -> RunRecord:
     run_id, graph_id, created_at, metadata = row
@@ -583,4 +1119,108 @@ def _artifact_from_row(row: Sequence[Any]) -> MemoizedArtifact:
         config_version=config_version,
         payload=_load_payload(payload),
         created_at=_as_datetime(created_at, "created_at"),
+    )
+
+
+def _effect_from_row(row: Sequence[Any]) -> SideEffectRecord:
+    if len(row) < 12:
+        raise StorageError("side-effect row is incomplete")
+    (
+        scope,
+        node_id,
+        input_hash,
+        effect_key,
+        status,
+        receipt,
+        tokens,
+        cost_usd,
+        latency_ms,
+        started_at,
+        finished_at,
+        error,
+    ) = row[:12]
+    estimated_tokens = int(tokens) if len(row) < 13 or row[12] is None else int(row[12])
+    estimated_cost = float(cost_usd) if len(row) < 14 or row[13] is None else float(row[13])
+    actual_tokens = None if len(row) < 15 or row[14] is None else int(row[14])
+    actual_cost = None if len(row) < 16 or row[15] is None else float(row[15])
+    payload = None if receipt is None else _load_payload(receipt)
+    return SideEffectRecord(
+        scope=scope,
+        node_id=node_id,
+        input_hash=input_hash,
+        effect_key=effect_key,
+        status=EffectStatus(status),
+        receipt=payload,
+        tokens=int(tokens),
+        cost_usd=float(cost_usd),
+        latency_ms=float(latency_ms),
+        started_at=_as_optional_datetime(started_at, "started_at"),
+        finished_at=_as_optional_datetime(finished_at, "finished_at"),
+        error=error,
+        estimated_tokens=estimated_tokens,
+        estimated_cost_usd=estimated_cost,
+        actual_tokens=actual_tokens,
+        actual_cost_usd=actual_cost,
+    )
+
+
+def _audit_from_row(row: Sequence[Any]) -> SideEffectAuditEntry:
+    (
+        scope,
+        node_id,
+        input_hash,
+        effect_key,
+        outcome,
+        recorded_at,
+        tokens,
+        cost_usd,
+        latency_ms,
+        error,
+    ) = row
+    return SideEffectAuditEntry(
+        scope=scope,
+        node_id=node_id,
+        input_hash=input_hash,
+        effect_key=effect_key,
+        outcome=EffectOutcome(outcome),
+        recorded_at=_as_datetime(recorded_at, "recorded_at"),
+        tokens=int(tokens),
+        cost_usd=float(cost_usd),
+        latency_ms=float(latency_ms),
+        error=error,
+    )
+
+
+def _effect_telemetry_from_row(row: Sequence[Any]) -> TelemetryRecord:
+    (
+        scope,
+        node_id,
+        input_hash,
+        effect_key,
+        tokens,
+        cost_usd,
+        latency_ms,
+        replayed,
+        recorded_at,
+        execution_mode,
+        run_id,
+        historical_tokens,
+        historical_cost_usd,
+        historical_latency_ms,
+    ) = row
+    return TelemetryRecord(
+        scope=scope,
+        node_id=node_id,
+        input_hash=input_hash,
+        effect_key=effect_key,
+        tokens=int(tokens),
+        cost_usd=float(cost_usd),
+        latency_ms=float(latency_ms),
+        replayed=bool(replayed),
+        recorded_at=_as_datetime(recorded_at, "recorded_at"),
+        execution_mode=execution_mode,
+        run_id=run_id,
+        historical_tokens=int(historical_tokens),
+        historical_cost_usd=float(historical_cost_usd),
+        historical_latency_ms=float(historical_latency_ms),
     )

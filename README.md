@@ -4,7 +4,7 @@ Framework-neutral runtime add-on for GenAI graph execution. The core hashes node
 
 An optional run budget sits on the same path. On a cache miss the engine reserves tokens and cost, then tells the node to run normally, run degraded, or skip.
 
-A side-effect ledger sits on the same execute path. Nodes wrap external API calls, DB/S3 writes, and tool calls with `run_effect`. A committed receipt is reused on retry or re-execution, and replayed effects do not charge tokens, cost, or latency again.
+A side-effect ledger sits on the same execute path. Nodes wrap external API calls, DB/S3 writes, and tool calls with `run_effect`. A committed receipt is reused on retry or re-execution, and replayed effects do not charge tokens, cost, or latency again. When the engine uses `PostgresStorage`, those receipts are stored in PostgreSQL so a later process can reuse them.
 
 Published HTML documentation lives in [`doc/index.html`](doc/index.html). Serve that folder with any static file server.
 
@@ -14,7 +14,7 @@ Published HTML documentation lives in [`doc/index.html`](doc/index.html). Serve 
 | --- | --- |
 | `graphsentinel.core.hashing` | Canonical JSON, `compute_input_hash`, `CausalGraphTracker` |
 | `graphsentinel.core.models` | `RunRecord`, `NodeExecutionRecord`, `MemoizedArtifact`, `TelemetryRecord`, `RunSummary` |
-| `graphsentinel.core.storage` | `StorageBackend`, `InMemoryStorage`, `PostgresStorage` |
+| `graphsentinel.core.storage` | `StorageBackend`, `InMemoryStorage`, `PostgresStorage`, including side-effect receipts |
 | `graphsentinel.core.engine` | `SentinelEngine.before_step` / `after_step` in `LIVE`, `REPLAY_EXACT`, and `PARTIAL_REEXEC` |
 | `graphsentinel.core.budget` | `BudgetPolicy` and `BudgetTracker` for token, cost, and latency limits |
 | `graphsentinel.core.effects` | `SideEffectLedger` and `SideEffectGuard.run_effect` for replay-safe external calls |
@@ -214,14 +214,20 @@ from graphsentinel import current_effect_guard
 effect_guard = current_effect_guard()
 if effect_guard is not None:
     receipt = effect_guard.run_effect(
-        "s3.put",
-        lambda: s3.put(key, body),
-        tokens=0,
-        cost_usd=0.0,
+        "llm.complete",
+        lambda: client.complete(prompt),
+        tokens=400,
+        cost_usd=0.02,
+    )
+    usage = receipt["usage"]
+    effect_guard.report_usage(
+        "llm.complete",
+        tokens=usage["total_tokens"],
+        cost_usd=usage["cost_usd"],
     )
 ```
 
-A committed key returns the stored receipt and does not call the function again. That covers a retry after a partial failure, a `PARTIAL_REEXEC` visit of the same `(replay_scope, node_id, input_hash, effect_key)`, and a later engine that reuses the original `replay_scope`. If the callable raises, the attempt is rolled back and a later retry may run it again.
+`tokens` and `cost_usd` on `run_effect` are estimates stored with the receipt. After the call returns, `report_usage` stores the actual tokens and cost. GraphSentinel measures `latency_ms` itself. A committed key returns the stored receipt and does not call the function again. That covers a retry after a partial failure, a `PARTIAL_REEXEC` visit of the same `(replay_scope, node_id, input_hash, effect_key)`, and a later engine that reuses the original `replay_scope`. If the callable raises, the attempt is rolled back and a later retry may run it again.
 
 After the node returns, it may report actual usage:
 
@@ -234,7 +240,7 @@ if guard is not None:
 
 The adapter then calls `after_step`. The engine settles the reservation, stores the output as a `MemoizedArtifact` keyed by `input_hash`, records the node as `COMPLETED`, and clears that node's dirty bit. Artifacts are global to storage, so a later run with the same hash can replay them.
 
-If the node never reports usage, settlement uses effect telemetry when every keyed effect on this visit was replayed (charge 0) or when newly executed effects recorded tokens or cost. Otherwise it uses the reserved estimate.
+If the node never reports usage, settlement uses effect actuals when the node called `report_usage` on an effect, otherwise the effect estimates, otherwise the reserved wrap-time estimate. A visit that only replayed effects settles 0.
 
 If the node raises, the adapter calls `fail_step`. That records `FAILED`, releases the budget reservation without settling it, and leaves committed receipts in the ledger for the retry.
 
@@ -425,7 +431,7 @@ pip install -e ".[dev,postgres]"
 pip install -e ".[dev,frameworks]"
 ```
 
-PostgreSQL uses a dedicated connection and commits after each call. Install it with the `postgres` extra. The same protocol is implemented in memory for tests and single-process runs.
+PostgreSQL uses a dedicated connection and commits after each call. Install it with the `postgres` extra. The same protocol is implemented in memory for tests and single-process runs. Side-effect receipts, audit rows, and effect telemetry use that same backend.
 
 ## Tests
 
@@ -442,7 +448,7 @@ graphsentinel/
   core/
     hashing.py    # canonical serializer, input hash, causal invalidation
     models.py     # run, node execution, and artifact records
-    storage.py    # StorageBackend, InMemoryStorage, PostgresStorage
+    storage.py    # StorageBackend, InMemoryStorage, PostgresStorage, side-effect rows
     engine.py     # SentinelEngine, BudgetGuard, SideEffectGuard binding
     budget.py     # BudgetPolicy, BudgetTracker, BudgetAction
     effects.py    # SideEffectLedger, run_effect, telemetry audit

@@ -554,6 +554,39 @@ def _assert_storage_contract(storage: StorageBackend) -> None:
     with pytest.raises(CanonicalizationError):
         storage.save_artifact(_artifact("h-bad", "draft", {"bad": object()}))
 
+    from graphsentinel.core.effects import EffectStatus, SideEffectRecord
+
+    pending = SideEffectRecord(
+        scope="run-1",
+        node_id="draft",
+        input_hash="h-draft",
+        effect_key="s3.put",
+        status=EffectStatus.PENDING,
+        started_at=NOW,
+    )
+    assert storage.try_begin_side_effect(pending) is True
+    assert storage.try_begin_side_effect(pending) is False
+    storage.save_side_effect(
+        SideEffectRecord(
+            scope="run-1",
+            node_id="draft",
+            input_hash="h-draft",
+            effect_key="s3.put",
+            status=EffectStatus.COMMITTED,
+            receipt={"uri": "s3://bucket/obj"},
+            tokens=3,
+            cost_usd=0.01,
+            started_at=NOW,
+            finished_at=NOW,
+        )
+    )
+    storage.release_side_effect_claim("run-1", "draft", "h-draft", "s3.put")
+    loaded_effect = storage.get_side_effect("run-1", "draft", "h-draft", "s3.put")
+    assert loaded_effect is not None
+    assert loaded_effect.status is EffectStatus.COMMITTED
+    assert loaded_effect.receipt == {"uri": "s3://bucket/obj"}
+    assert storage.try_begin_side_effect(pending) is False
+
 
 def test_postgres_schema_upserts_and_row_mapping() -> None:
     connection = _FakeConn()
@@ -564,6 +597,9 @@ def test_postgres_schema_upserts_and_row_mapping() -> None:
     assert "CREATE TABLE IF NOT EXISTS graphsentinel_runs" in schema_sql
     assert "CREATE TABLE IF NOT EXISTS graphsentinel_node_executions" in schema_sql
     assert "CREATE TABLE IF NOT EXISTS graphsentinel_artifacts" in schema_sql
+    assert "CREATE TABLE IF NOT EXISTS graphsentinel_side_effects" in schema_sql
+    assert "CREATE TABLE IF NOT EXISTS graphsentinel_side_effect_audit" in schema_sql
+    assert "CREATE TABLE IF NOT EXISTS graphsentinel_side_effect_telemetry" in schema_sql
     assert "graphsentinel_artifacts" in schema_sql
     assert "input_hash TEXT PRIMARY KEY" in schema_sql
     assert connection.commits == 1
@@ -652,6 +688,48 @@ def test_postgres_schema_upserts_and_row_mapping() -> None:
     storage.delete_artifact(digest)
     assert connection.executed[-1][0].startswith("DELETE FROM graphsentinel_artifacts")
     assert connection.executed[-1][1] == (digest,)
+
+    from graphsentinel.core.effects import EffectStatus, SideEffectRecord
+
+    storage.save_side_effect(
+        SideEffectRecord(
+            scope="run-1",
+            node_id="draft",
+            input_hash="h-draft",
+            effect_key="s3.put",
+            status=EffectStatus.COMMITTED,
+            receipt={"uri": "s3://bucket/obj"},
+            tokens=3,
+            cost_usd=0.01,
+            started_at=NOW,
+            finished_at=NOW,
+        )
+    )
+    effect_sql, effect_params = connection.executed[-1]
+    assert "INSERT INTO graphsentinel_side_effects" in effect_sql
+    assert "s3.put" not in effect_sql
+    assert effect_params is not None
+    assert effect_params[3] == "s3.put"
+    connection.fetchone.append(
+        (
+            "run-1",
+            "draft",
+            "h-draft",
+            "s3.put",
+            "committed",
+            [{"s:uri": "s3://bucket/obj"}],
+            3,
+            0.01,
+            0.0,
+            NOW,
+            NOW,
+            None,
+        )
+    )
+    loaded_effect = storage.get_side_effect("run-1", "draft", "h-draft", "s3.put")
+    assert loaded_effect is not None
+    assert loaded_effect.receipt == {"uri": "s3://bucket/obj"}
+    assert loaded_effect.tokens == 3
 
     with storage:
         pass

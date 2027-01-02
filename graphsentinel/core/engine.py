@@ -21,7 +21,8 @@ On ``EXECUTE`` the engine also binds a ``SideEffectGuard``. Nodes wrap
 external calls with ``guard.run_effect(effect_key, fn)``. A committed
 receipt is reused on retry or re-execution; a failed call is rolled back.
 ``fail_step`` releases an unsettled budget reservation so a retry can
-reserve again without double-charging the failed attempt.
+reserve again without double-charging the failed attempt. Receipts are
+persisted on the engine ``StorageBackend``, including PostgreSQL.
 
 A ``REPLAY_HIT`` writes telemetry with ``execution_mode="REPLAYED"`` and
 charges 0 new tokens or cost. The original execution record keeps its
@@ -219,7 +220,7 @@ class SentinelEngine:
         self._clock = clock or (lambda: datetime.now(timezone.utc))
         self._budget = budget or (BudgetTracker(budget_policy) if budget_policy else None)
         self._replay_scope = replay_scope or run_id
-        self._effects = effects or SideEffectLedger(clock=self._clock)
+        self._effects = effects or SideEffectLedger(clock=self._clock, storage=storage)
         self._lock = threading.Lock()
         self._pending: dict[str, _PendingStep] = {}
         self._telemetry: list[TelemetryRecord] = []
@@ -609,8 +610,9 @@ class SentinelEngine:
         elif effect_guard.replayed_keys and not effect_guard.executed_keys:
             tokens = 0
             cost = 0.0
-        elif effect_guard.executed_keys and (
-            effect_guard.charged_tokens or effect_guard.charged_cost_usd
+        elif effect_guard.reported_actuals or (
+            effect_guard.executed_keys
+            and (effect_guard.charged_tokens or effect_guard.charged_cost_usd)
         ):
             tokens = effect_guard.charged_tokens
             cost = effect_guard.charged_cost_usd

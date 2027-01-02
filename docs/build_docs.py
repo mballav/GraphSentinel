@@ -444,18 +444,23 @@ page(
 def publish(state):
     guard = current_effect_guard()
     receipt = guard.run_effect(
-        "s3.put",
-        lambda: s3.put(state["key"], state["body"]),
-        tokens=0,
-        cost_usd=0.0,
+        "llm.complete",
+        lambda: client.complete(state["prompt"]),
+        tokens=400,
+        cost_usd=0.02,
     )
-    return {"uri": receipt["uri"]}</code></pre>
+    guard.report_usage(
+        "llm.complete",
+        tokens=receipt["usage"]["total_tokens"],
+        cost_usd=receipt["usage"]["cost_usd"],
+    )
+    return {"text": receipt["text"]}</code></pre>
 <h2>What the key means</h2>
 <p>The ledger stores one receipt per <code>(replay_scope, node_id, input_hash, effect_key)</code>. <code>replay_scope</code> defaults to <code>run_id</code>. Pass the original run id as <code>replay_scope</code> and share the same <code>SideEffectLedger</code> when a later engine should reuse those receipts.</p>
 <h2>Retries</h2>
 <p>If the node raises after a write, the adapter calls <code>fail_step</code>. The reservation is released, committed receipts stay, and the retry returns those receipts instead of writing again. If <code>fn</code> itself raises, that effect is rolled back and the retry may run it.</p>
 <h2>Budget and telemetry</h2>
-<p>A cache hit does not reserve budget. Telemetry for that visit uses <code>execution_mode="REPLAYED"</code> and charges 0. The original execution record keeps the historical tokens, cost, and latency. A retry that only replays effects settles zero unless the node reports usage. Pass <code>tokens</code> and <code>cost_usd</code> on <code>run_effect</code> so the ledger can charge a live call once and audit a later replay without charging again.</p>
+<p>A cache hit does not reserve budget. Telemetry for that visit uses <code>execution_mode="REPLAYED"</code> and charges 0. The original execution record keeps the historical tokens, cost, and latency. Wrap-time estimates still admit the node. <code>run_effect</code> stores the call estimate. After the provider returns, <code>report_usage</code> stores the actual tokens and cost. GraphSentinel measures latency. Settlement prefers those actuals when the node reported them.</p>
 <h2>Compare two runs</h2>
 <pre><code>from graphsentinel import diff_runs
 
@@ -932,7 +937,7 @@ page(
 </ul>
 <p><code>current_budget_guard()</code> returns the guard for the node that is executing, or <code>None</code>.</p>
 <h2>SideEffectGuard</h2>
-<p><code>run_effect(effect_key, fn, tokens=0, cost_usd=0.0)</code> returns a committed receipt or runs <code>fn</code>. <code>current_effect_guard()</code> returns the guard for the node that is executing, or <code>None</code>.</p>
+<p><code>run_effect(effect_key, fn, tokens=0, cost_usd=0.0)</code> returns a committed receipt or runs <code>fn</code>. <code>report_usage(effect_key, tokens, cost_usd)</code> stores actuals after the call. <code>current_effect_guard()</code> returns the guard for the node that is executing, or <code>None</code>.</p>
 """,
 )
 
@@ -975,7 +980,8 @@ page(
 </ul>
 <h2>SideEffectGuard</h2>
 <ul>
-  <li><code>run_effect(effect_key, fn, tokens=0, cost_usd=0.0)</code></li>
+  <li><code>run_effect(effect_key, fn, tokens=0, cost_usd=0.0)</code> stores the estimate and measured latency</li>
+  <li><code>report_usage(effect_key, tokens, cost_usd)</code> stores actual tokens and cost after the call</li>
   <li><code>replayed_keys</code>, <code>executed_keys</code>, <code>was_replayed(effect_key)</code></li>
   <li>Visit charges: <code>charged_tokens</code>, <code>charged_cost_usd</code>, <code>charged_latency_ms</code></li>
 </ul>

@@ -43,7 +43,7 @@
 </ul>
 <p><code>current_budget_guard()</code> returns the guard for the node that is executing, or <code>None</code>.</p>
 <h2>SideEffectGuard</h2>
-<p><code>run_effect(effect_key, fn, tokens=0, cost_usd=0.0)</code> returns a committed receipt or runs <code>fn</code>. <code>current_effect_guard()</code> returns the guard for the node that is executing, or <code>None</code>.</p>
+<p><code>run_effect(effect_key, fn, tokens=0, cost_usd=0.0)</code> returns a committed receipt or runs <code>fn</code>. <code>report_usage(effect_key, tokens, cost_usd)</code> stores actuals after the call. <code>current_effect_guard()</code> returns the guard for the node that is executing, or <code>None</code>.</p>
 
         <div class="pager" id="pager"></div>
       </article>

@@ -23,7 +23,8 @@
 </ul>
 <h2>SideEffectGuard</h2>
 <ul>
-  <li><code>run_effect(effect_key, fn, tokens=0, cost_usd=0.0)</code></li>
+  <li><code>run_effect(effect_key, fn, tokens=0, cost_usd=0.0)</code> stores the estimate and measured latency</li>
+  <li><code>report_usage(effect_key, tokens, cost_usd)</code> stores actual tokens and cost after the call</li>
   <li><code>replayed_keys</code>, <code>executed_keys</code>, <code>was_replayed(effect_key)</code></li>
   <li>Visit charges: <code>charged_tokens</code>, <code>charged_cost_usd</code>, <code>charged_latency_ms</code></li>
 </ul>

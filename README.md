@@ -6,7 +6,7 @@ An optional run budget sits on the same path. On a cache miss the engine reserve
 
 A side-effect ledger sits on the same execute path. Nodes wrap external API calls, DB/S3 writes, and tool calls with `run_effect`. A committed receipt is reused on retry or re-execution, and replayed effects do not charge tokens, cost, or latency again. When the engine uses `PostgresStorage`, those receipts are stored in PostgreSQL so a later process can reuse them.
 
-Published HTML documentation lives in [`doc/index.html`](doc/index.html). Serve that folder with any static file server.
+Published HTML documentation is hosted at [https://mballav.github.io/GraphSentinel/](https://mballav.github.io/GraphSentinel/). The same pages live in [`docs/index.html`](docs/index.html) and can be served locally with any static file server. Source is at [https://github.com/mballav/GraphSentinel](https://github.com/mballav/GraphSentinel).
 
 ## Modules
 
@@ -389,11 +389,11 @@ max_cost_usd - synthesis_reserve_cost
 
 A node with `is_synthesis=True` may spend up to the full `max_tokens` and `max_cost_usd`. The reserve is a hold-back on the same run totals. It is shared by every synthesis node. There is no latency reserve.
 
-**`degrade_at_ratio`.** Below this ratio, a fitting node gets `RUN_NORMAL`. At or above it, a fitting node gets `RUN_DEGRADED`. Raising the ratio delays degradation. Setting it to `1` means nodes stay normal until a limit is actually reached.
+`degrade_at_ratio`**.** Below this ratio, a fitting node gets `RUN_NORMAL`. At or above it, a fitting node gets `RUN_DEGRADED`. Raising the ratio delays degradation. Setting it to `1` means nodes stay normal until a limit is actually reached.
 
-**`skippable`.** A skippable node is pruned when tightness is already at level 2, or when its estimate does not fit. That is how optional branches such as citation or quote extraction are dropped first. A required node with `skippable=False` follows the stricter fit and `allow_partial` rules.
+`skippable`**.** A skippable node is pruned when tightness is already at level 2, or when its estimate does not fit. That is how optional branches such as citation or quote extraction are dropped first. A required node with `skippable=False` follows the stricter fit and `allow_partial` rules.
 
-**`allow_partial`.** If a required node's estimate does not fit and time remains, `True` runs it degraded and grants only the leftover tokens and cost. `False` prunes it. After the deadline, `allow_partial` no longer keeps ordinary required nodes alive. Synthesis is the exception: after the deadline it still runs degraded when the token and cost estimate fits, or when `allow_partial` is `True`.
+`allow_partial`**.** If a required node's estimate does not fit and time remains, `True` runs it degraded and grants only the leftover tokens and cost. `False` prunes it. After the deadline, `allow_partial` no longer keeps ordinary required nodes alive. Synthesis is the exception: after the deadline it still runs degraded when the token and cost estimate fits, or when `allow_partial` is `True`.
 
 **Latency.** Time is one run clock. A node that starts after `max_latency_ms` does not fit, even if tokens and cost remain. Cache hits still replay. Synthesis can still finish. Other live nodes are pruned.
 

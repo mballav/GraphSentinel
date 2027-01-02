@@ -8,6 +8,12 @@ license = { text = "MIT" }
 authors = [{ name = "Manish Ballav" }]
 dependencies = []
 
+[project.urls]
+Homepage = "https://github.com/mballav/GraphSentinel"
+Documentation = "https://mballav.github.io/GraphSentinel/"
+Repository = "https://github.com/mballav/GraphSentinel"
+Issues = "https://github.com/mballav/GraphSentinel/issues"
+
 [project.optional-dependencies]
 postgres = ["psycopg[binary]>=3.2"]
 frameworks = ["langgraph==1.2.25", "llama-index-core==0.14.25"]
